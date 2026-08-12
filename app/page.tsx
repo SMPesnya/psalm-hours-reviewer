@@ -3,13 +3,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { HOUR_PSALMS } from "./hour-psalms";
 
-type Hour = "sixpsalms" | "1" | "3" | "6" | "9";
+type Hour = string;
 type ErrorTag = string;
 type Note = { id: string; start: number; end: number; text: string; quote?: string; tags?: ErrorTag[] };
 type Psalm = { id: string; number: string; title?: string; kind?: "psalm" | "prayer"; text: string; notes: Note[] };
-type Store = Record<Hour, Psalm[]>;
+type Store = Record<string, Psalm[]>;
 const HOURS: Hour[] = ["sixpsalms","1","3","6","9"];
-const hourTitle = (hour:Hour) => hour === "sixpsalms" ? "Шестопсалмие" : `${hour}-й час`;
+const defaultHourTitle = (hour:Hour) => hour === "sixpsalms" ? "Шестопсалмие" : `${hour}-й час`;
 
 const TEXTS: Record<string, string> = {
   "16": `Услы́ши, Го́споди, пра́вду мою́, вонми́ моле́нию моему́, внуши́ моли́тву мою́ не во устна́х льсти́вых. От лица́ Твоего́ судьба́ моя́ изы́дет, о́чи мои́ да ви́дита правоты́. Искуси́л еси́ се́рдце мое́, посети́л еси́ но́щию, искуси́л мя еси́, и не обре́теся во мне непра́вда. Я́ко да не возглаго́лют уста́ моя́ дел челове́ческих, за словеса́ усте́н Твои́х аз сохрани́х пути́ же́стоки. Соверши́ стопы́ моя́ во стезя́х Твои́х, да не подви́жутся стопы́ моя́. Аз воззва́х, я́ко услы́шал мя еси́, Бо́же: приклони́ у́хо Твое́ мне и услы́ши глаго́лы моя́. Удиви́ ми́лости Твоя́, спаса́яй упова́ющия на Тя от проти́вящихся десни́це Твое́й. Сохрани́ мя, Го́споди, я́ко зе́ницу о́ка, в кро́ве крилу́ Твое́ю покры́еши мя, от лица́ нечести́вых, остра́стших мя. Врази́ мои́ ду́шу мою́ одержа́ша, тук свой затвори́ша, уста́ их глаго́лаша горды́ню. Изгоня́щии мя ны́не обыдо́ша мя, о́чи свои́ возложи́ша уклони́ти на зе́млю. Объя́ша мя я́ко лев гото́в на лов и я́ко ски́мен обита́яй в та́йных. Воскресни́, Го́споди, предвари́ я и запни́ им, изба́ви ду́шу мою́ от нечести́ваго, ору́жие Твое́ от враг руки́ Твоея́. Го́споди, от ма́лых от земли́ раздели́ я в животе́ их, и сокрове́нных Твои́х испо́лнися чре́во их; насы́тишася сыно́в и оста́виша оста́нки младе́нцем свои́м. Аз же пра́вдою явлю́ся лицу́ Твоему́, насы́щуся, внегда́ яви́ти ми ся сла́ве Твое́й.`,
@@ -134,13 +134,22 @@ function safeStore(value: unknown): Store {
     const restored = restorePsalm({...base, ...saved});
     return base.kind === "prayer" ? {...restored, text: base.text} : restored;
   });
-  return Object.fromEntries(HOURS.map(h=>[h,merge(h)])) as Store;
+  const restored=Object.fromEntries(HOURS.map(h=>[h,merge(h)])) as Store;
+  for(const [key,items] of Object.entries(parsed))if(!restored[key]&&Array.isArray(items))restored[key]=items.map(restorePsalm);
+  return restored;
 }
 
 export default function Home() {
   const [data, setData] = useState<Store>(INITIAL);
+  const [serviceTitles,setServiceTitles]=useState<Record<string,string>>({});
   const [hour, setHour] = useState<Hour>("3");
-  const [openPsalm, setOpenPsalm] = useState<Record<Hour, string>>({sixpsalms:"sixpsalms-opening","1":"1-5","3":"3-16","6":"6-53","9":"9-83"});
+  const [openPsalm, setOpenPsalm] = useState<Record<string, string>>({sixpsalms:"sixpsalms-opening","1":"1-5","3":"3-16","6":"6-53","9":"9-83"});
+  const [builderOpen,setBuilderOpen]=useState(false);
+  const [newServiceTitle,setNewServiceTitle]=useState("");
+  const [newTextTitle,setNewTextTitle]=useState("");
+  const [newTextBody,setNewTextBody]=useState("");
+  const [exportPickerOpen,setExportPickerOpen]=useState(false);
+  const [exportSelection,setExportSelection]=useState<Set<string>>(new Set());
   const [ready, setReady] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
@@ -162,17 +171,20 @@ export default function Home() {
   const commonCaretHistoryRef = useRef<number[]>([0]);
   const noteDraftOriginRef = useRef<{text:string;tags:string[]}|null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const draftRef=useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
-    try { const saved = localStorage.getItem("psalm-review-v1"); if (saved) setData(safeStore(JSON.parse(saved))); const stored=localStorage.getItem("psalm-common-errors-v1"); const common=stored&&/Буква «о»|Гласные: не заменять/.test(stored)?DEFAULT_COMMON_ERRORS:stored; if(common!==null){setCommonErrors(common);commonValueRef.current=common;commonHistoryRef.current=[common];commonHistoryIndexRef.current=0} } catch {}
+    try { const saved = localStorage.getItem("psalm-review-v1"); if (saved) {const parsed=JSON.parse(saved);setData(safeStore(parsed.data||parsed));if(parsed.serviceTitles)setServiceTitles(parsed.serviceTitles)} const stored=localStorage.getItem("psalm-common-errors-v1"); const common=stored&&/Буква «о»|Гласные: не заменять/.test(stored)?DEFAULT_COMMON_ERRORS:stored; if(common!==null){setCommonErrors(common);commonValueRef.current=common;commonHistoryRef.current=[common];commonHistoryIndexRef.current=0} } catch {}
     setReady(true);
   }, []);
-  useEffect(() => { if (ready) localStorage.setItem("psalm-review-v1", JSON.stringify(data)); }, [data, ready]);
+  useEffect(() => { if (ready) localStorage.setItem("psalm-review-v1", JSON.stringify({data,serviceTitles})); }, [data,serviceTitles,ready]);
   useEffect(() => { if (ready) localStorage.setItem("psalm-common-errors-v1", commonErrors); }, [commonErrors, ready]);
   useEffect(() => { if(ready&&commonRef.current) commonRef.current.innerHTML=commonValueRef.current; }, [ready]);
 
-  const noteCount = useMemo(() => HOURS.flatMap(h=>data[h]).reduce((sum, p) => sum + p.notes.length, 0), [data]);
-  const knownCustomTags = useMemo(() => Array.from(new Set(HOURS.flatMap(h=>data[h]).flatMap(p=>p.notes.flatMap(n=>n.tags||[])).filter(tag=>!TAGS[tag]))).sort(),[data]);
+  const serviceIds=useMemo(()=>[...HOURS,...Object.keys(data).filter(h=>!HOURS.includes(h))],[data]);
+  const hourTitle=(key:string)=>serviceTitles[key]||defaultHourTitle(key);
+  const noteCount = useMemo(() => serviceIds.flatMap(h=>data[h]||[]).reduce((sum, p) => sum + p.notes.length, 0), [data,serviceIds]);
+  const knownCustomTags = useMemo(() => Array.from(new Set(serviceIds.flatMap(h=>data[h]||[]).flatMap(p=>p.notes.flatMap(n=>n.tags||[])).filter(tag=>!TAGS[tag]))).sort(),[data,serviceIds]);
   const updatePsalm = (id: string, fn: (p: Psalm) => Psalm) => setData((old) => ({ ...old, [hour]: old[hour].map((p) => p.id === id ? fn(p) : p) }));
   function startComment(value:string){setComment(value);commentHistoryRef.current=[{value,start:value.length,end:value.length}];commentHistoryIndexRef.current=0}
   function changeComment(value:string,start=commentRef.current?.selectionStart??value.length,end=commentRef.current?.selectionEnd??start){
@@ -228,6 +240,22 @@ export default function Home() {
     updatePsalm(editingNote.psalmId, p => ({...p, notes:p.notes.map(n=>n.id===editingNote.noteId?{...n,text:comment.trim(),tags:activeTags}:n)}));
     closeNoteEditor();
   }
+  function promoteToCommon(psalm:Psalm,note:Note){
+    const bad=note.text.match(/~~(.+?)~~/s)?.[1];
+    const replacements=[...note.text.matchAll(/\[\[(.+?)\]\]/gs)].map(match=>match[1]);
+    const good=replacements.at(-1);
+    if(!bad||!good){alert("Для переноса отметьте ошибочную часть как «Лишнее», а правильную — как «Замена».");return}
+    const plain=(value:string)=>value.replace(/[~*\[\]]/g,"").trim();
+    const signature=`${plain(bad)} → ${plain(good)}`;
+    const holder=document.createElement("div");holder.innerHTML=commonValueRef.current;
+    if(!holder.textContent?.includes(signature))holder.insertAdjacentHTML("beforeend",`<p><strong>Произношение:</strong> <del class="rich-extra">${bad}</del> → <span class="rich-replacement"><u>${good}</u></span></p>`);
+    rememberCommon(holder.innerHTML);setCommonErrors(holder.innerHTML);if(commonRef.current)commonRef.current.innerHTML=holder.innerHTML;
+    updatePsalm(psalm.id,p=>({...p,notes:p.notes.filter(item=>item.id!==note.id)}));
+  }
+  function accentDraft(){
+    const el=draftRef.current;if(!el)return;const start=el.selectionStart,end=el.selectionEnd,selected=draft.slice(start,end),insertion=selected?selected+"\u0301":"́";
+    setDraft(draft.slice(0,start)+insertion+draft.slice(end));requestAnimationFrame(()=>{el.focus();el.setSelectionRange(start+insertion.length,start+insertion.length)});
+  }
   function formatComment(mode: "stress" | "bold" | "missingSlot" | "missingLeft" | "missingBoth" | "missingRight" | "replace" | "extra") {
     const textarea = commentRef.current;
     if (!textarea) return;
@@ -240,7 +268,7 @@ export default function Home() {
     if (mode === "missingLeft") insertion = `[+${selected || "пропущено"}]`;
     if (mode === "missingBoth") insertion = `[+${selected || "пропущено"}+]`;
     if (mode === "missingRight") insertion = `[${selected || "пропущено"}+]`;
-    if (mode === "replace") insertion = `[[${selected || "прочитано"} → правильно]]`;
+    if (mode === "replace") insertion = selected ? `[[${selected}]]` : "[[прочитано]] → [[правильно]]";
     if (mode === "extra") insertion = `~~${selected || "лишнее"}~~`;
     changeComment(comment.slice(0,start)+insertion+comment.slice(end),start+insertion.length,start+insertion.length);
     requestAnimationFrame(()=>{textarea.focus();textarea.setSelectionRange(start+insertion.length,start+insertion.length)});
@@ -323,11 +351,26 @@ export default function Home() {
     changeComment(`${comment.trimEnd()}${comment.trim()?"\n":""}${templateFor(clean)}`);
     setCustomTag("");requestAnimationFrame(()=>commentRef.current?.focus());
   }
+  function addService(){
+    const title=newServiceTitle.trim();if(!title)return;const id=`custom-${crypto.randomUUID()}`;
+    setData(old=>({...old,[id]:[]}));setServiceTitles(old=>({...old,[id]:title}));setOpenPsalm(old=>({...old,[id]:""}));setHour(id);setNewServiceTitle("");
+  }
+  function addTextToService(){
+    const title=newTextTitle.trim(),text=newTextBody.trim();if(!title||!text)return;const id=`text-${crypto.randomUUID()}`;
+    const item:Psalm={id,number:title,title,kind:"prayer",text,notes:[]};setData(old=>({...old,[hour]:[...(old[hour]||[]),item]}));setOpenPsalm(old=>({...old,[hour]:id}));setNewTextTitle("");setNewTextBody("");
+  }
+  const exportKey=(service:string,item:string)=>`${service}::${item}`;
+  function chooseReviewed(){setExportSelection(new Set(serviceIds.flatMap(service=>(data[service]||[]).filter(item=>item.notes.length).map(item=>exportKey(service,item)))))}
+  function toggleExport(service:string,item:string){const key=exportKey(service,item);setExportSelection(old=>{const next=new Set(old);next.has(key)?next.delete(key):next.add(key);return next})}
   function exportData() {
-    const url = URL.createObjectURL(new Blob([JSON.stringify({data, commonErrors:commonValueRef.current}, null, 2)], { type: "application/json" }));
+    const url = URL.createObjectURL(new Blob([JSON.stringify({data,serviceTitles, commonErrors:commonValueRef.current}, null, 2)], { type: "application/json" }));
     const a = document.createElement("a"); a.href = url; a.download = `proverka-psalmov-${new Date().toISOString().slice(0,10)}.json`; a.click(); URL.revokeObjectURL(url);
   }
   function exportStandaloneHtml() {
+    const chosen=exportSelection.size?exportSelection:new Set(serviceIds.flatMap(service=>(data[service]||[]).filter(item=>item.notes.length).map(item=>exportKey(service,item.id))));
+    const exportServices=serviceIds.filter(service=>(data[service]||[]).some(item=>chosen.has(exportKey(service,item.id))));
+    const exportDataFor=(service:string)=>(data[service]||[]).filter(item=>chosen.has(exportKey(service,item.id)));
+    if(!exportServices.length){alert("Отметьте хотя бы один текст для результата или добавьте к нему замечание.");return}
     const created = new Intl.DateTimeFormat("ru-RU", { day: "2-digit", month: "long", year: "numeric" }).format(new Date());
     const escapeHtml = (value: string) => value.replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char] || char);
     const formattedComment = (value:string):string => {
@@ -343,7 +386,7 @@ export default function Home() {
     };
     const tagBadgesHtml = (tags:string[]|undefined) => tags?.length ? `<span class="badges">${tags.map(tag=>`<span title="${escapeHtml(tagMeta(tag).tip)}">${escapeHtml(tagMeta(tag).label)}</span>`).join("")}</span>` : "";
     const commonRulesHtml = commonValueRef.current.trim() ? `<details class="collapse commonCollapse"><summary><span><small>ОБЩИЕ ЗАМЕЧАНИЯ</small><strong>Общие замечания к чтению</strong></span><span class="collapseHint">Развернуть</span></summary><div class="collapseBody commonBody">${commonValueRef.current}</div></details>` : "";
-    const countForHour = (h: Hour) => data[h].reduce((sum, psalm) => sum + psalm.notes.length, 0);
+    const countForHour = (h: Hour) => exportDataFor(h).reduce((sum, psalm) => sum + psalm.notes.length, 0);
     const markedText = (psalm: Psalm) => {
       let result = "", cursor = 0;
       for (const note of [...psalm.notes].sort((a, b) => a.start - b.start)) {
@@ -353,17 +396,18 @@ export default function Home() {
       }
       return result + escapeHtml(psalm.text.slice(cursor));
     };
-    const hoursHtml = HOURS.map((h) => `<button class="${h === "sixpsalms" ? "active" : ""}" data-hour="${h}" aria-pressed="${h === "sixpsalms"}"><strong>${escapeHtml(hourTitle(h))}</strong><span>${countForHour(h)} замечаний</span></button>`).join("");
+    const firstService=exportServices[0];
+    const hoursHtml = exportServices.map((h) => `<button class="${h === firstService ? "active" : ""}" data-hour="${h}" aria-pressed="${h === firstService}"><strong>${escapeHtml(hourTitle(h))}</strong><span>${countForHour(h)} замечаний</span></button>`).join("");
     const label = (item: Psalm) => item.kind === "prayer" ? (item.title || "Молитва") : `Псалом ${item.number}`;
-    const psalmTabsHtml = HOURS.map((h) => `<nav class="psalms" data-psalm-tabs="${h}"${h === "sixpsalms" ? "" : " hidden"}>${data[h].map((psalm, index) => `<button class="${index === 0 ? "active" : ""}" data-psalm="${escapeHtml(psalm.id)}" data-hour="${h}" aria-pressed="${index === 0}"><strong>${escapeHtml(label(psalm))}</strong><span>${psalm.notes.length ? `${psalm.notes.length} замеч.` : "Без замечаний"}</span></button>`).join("")}</nav>`).join("");
-    const pagesHtml = HOURS.flatMap((h) => data[h].map((psalm, index) => {
+    const psalmTabsHtml = exportServices.map((h) => `<nav class="psalms" data-psalm-tabs="${h}"${h === firstService ? "" : " hidden"}>${exportDataFor(h).map((psalm, index) => `<button class="${index === 0 ? "active" : ""}" data-psalm="${escapeHtml(psalm.id)}" data-hour="${h}" aria-pressed="${index === 0}"><strong>${escapeHtml(label(psalm))}</strong><span>${psalm.notes.length ? `${psalm.notes.length} замеч.` : "Без замечаний"}</span></button>`).join("")}</nav>`).join("");
+    const pagesHtml = exportServices.flatMap((h) => exportDataFor(h).map((psalm, index) => {
       const notes = psalm.notes.length ? `<details class="collapse notesCollapse"><summary><span><small>ЗАМЕЧАНИЯ К ТЕКСТУ</small><strong>${psalm.notes.length} ${psalm.notes.length===1?"замечание":"замечаний"}</strong></span><span class="collapseHint">Развернуть</span></summary><div class="list">${psalm.notes.map((note, noteIndex) => `<div class="item"><b>${noteIndex + 1}</b><p><strong>«${escapeHtml(psalm.text.slice(note.start,note.end))}»</strong>${tagBadgesHtml(note.tags)}<br>${formattedComment(note.text)}</p></div>`).join("")}</div></details>` : `<div class="empty">К этому тексту замечаний нет.</div>`;
-      return `<article data-page="${escapeHtml(psalm.id)}" data-hour="${h}"${h === "sixpsalms" && index === 0 ? "" : " hidden"}><div class="head"><h2>${escapeHtml(label(psalm))}</h2><span>${psalm.notes.length ? `${psalm.notes.length} замечаний` : "Без замечаний"}</span></div><div class="text">${markedText(psalm)}</div>${notes}</article>`;
+      return `<article data-page="${escapeHtml(psalm.id)}" data-hour="${h}"${h === firstService && index === 0 ? "" : " hidden"}><div class="head"><h2>${escapeHtml(label(psalm))}</h2><span>${psalm.notes.length ? `${psalm.notes.length} замечаний` : "Без замечаний"}</span></div><div class="text">${markedText(psalm)}</div>${notes}</article>`;
     })).join("");
     const html = `<!doctype html>
 <html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Наглядная обратная связь чтецу — Часослов</title><style>
-.diagonalStrike{position:relative;display:inline-block;color:#9b3f31;font-weight:400;text-decoration:none}.diagonalStrike:after{content:"";position:absolute;z-index:1;left:-2px;right:-2px;top:50%;height:1px;background:#c53624;transform:rotate(-45deg);transform-origin:center}
+.diagonalStrike,.rich-extra{position:relative;display:inline-block;margin:1px;padding:1px 5px;border-radius:4px;background:#f4dfda;color:#8d372b;font-weight:400;text-decoration:none}.diagonalStrike:after,.rich-extra:after{content:"";position:absolute;z-index:1;left:-5px;right:-5px;top:50%;height:1px;background:#c53624;transform:rotate(-45deg) scaleX(1.12);transform-origin:center}.rich-replacement u{text-decoration-thickness:2px;text-underline-offset:3px}
 .missingSlot{display:inline-block;margin:0 1px;color:#d03424!important;font-size:1.18em;font-weight:900;line-height:.8}.tip .missingSlot{color:#ff7765!important}
 .commonWordList{columns:4 135px;column-gap:26px;margin:7px 0 18px;padding-left:28px}.commonWordList li{break-inside:avoid;margin:3px 0}.rich-replacement{display:inline-block;border-radius:4px;padding:0 3px;background:#e3edf5;color:#245e82;font-weight:800}.intro .commonWordList+p{margin-top:22px}.intro section>div>p{margin:8px 0;max-width:none;font-size:16px;font-weight:600;color:var(--ink)}
 .collapse{margin-top:28px;border:1px solid var(--line);background:#faf8f2}.collapse summary{display:flex;align-items:center;justify-content:space-between;gap:20px;padding:18px 22px;cursor:pointer;list-style:none;user-select:none}.collapse summary::-webkit-details-marker{display:none}.collapse summary span:first-child{display:grid;gap:4px}.collapse summary small{color:var(--red);font-size:9px;font-weight:800;letter-spacing:.18em}.collapse summary strong{font:25px Georgia,serif}.collapseHint{font-size:11px;font-weight:700;color:var(--red)}.collapseHint:before{content:"＋ ";font-size:16px}.collapse[open] .collapseHint:before{content:"− "}.collapse[open] .collapseHint{font-size:0}.collapse[open] .collapseHint:after{content:"Скрыть";font-size:11px}.commonBody{padding:15px 20px;border-top:1px solid var(--line);line-height:1.7}.notesCollapse{margin-top:0;border-width:1px 0 0}.notesCollapse summary{padding:14px 28px}.notesCollapse summary strong{font:18px Arial,sans-serif;font-weight:700}.notesCollapse .list{border-top:1px solid var(--line)}
@@ -372,7 +416,7 @@ export default function Home() {
 @media(max-width:700px){.top{display:block;padding:22px 16px}.date{margin-top:10px}.intro{padding:24px 14px}.collapse summary{align-items:flex-start;flex-wrap:wrap;padding:15px}.collapse summary span:first-child{width:100%}.collapse summary strong{font-size:22px}.commonBody{padding:13px}.tabs{padding:0}.tabs button{padding:13px 10px}.tabs strong{font-size:28px}.tabs span{display:block;margin:5px 0 0}.content{padding:25px 10px 48px}.psalms{grid-template-columns:1fr}.psalms button{border-right:0;border-bottom:1px solid var(--line);padding:12px}.psalms strong{font-size:24px}.head{padding:15px}.head h2{font-size:28px}.text{padding:22px 15px;font-size:18px;line-height:1.8}.notesCollapse summary{padding:13px 15px}.list{padding:10px 14px 18px}.item{grid-template-columns:21px minmax(0,1fr)}.commonWordList{columns:2 115px;padding-left:23px}.tip{position:fixed;left:12px;right:12px;bottom:12px;transform:none;width:auto}}
 @media(max-width:420px){.commonWordList{columns:1}.tabs strong{font-size:25px}}
 </style></head><body><header class="top"><div><p class="eyebrow">ОБРАТНАЯ СВЯЗЬ ЧТЕЦУ</p><h1>Молитвословия Часослова</h1></div><div class="date">Подготовлено: ${created}</div></header><section class="intro"><p>В тексте отмечены фрагменты, к которым оставлены замечания. Наведите указатель на выделение или нажмите на него, чтобы прочитать комментарий.</p>${commonRulesHtml}</section><nav class="tabs" id="hours">${hoursHtml}</nav><main class="content">${psalmTabsHtml}<section id="pages">${pagesHtml}</section></main><footer>Автономный документ · подключение к интернету не требуется</footer>
-<script>(()=>{const q=(s,r=document)=>r.querySelector(s),qa=(s,r=document)=>[...r.querySelectorAll(s)];const showPsalm=(id,h)=>{const tabs=q('[data-psalm-tabs="'+h+'"]');if(!tabs)return;qa("button",tabs).forEach(el=>{const on=el.dataset.psalm===id;el.classList.toggle("active",on);el.setAttribute("aria-pressed",String(on))});qa("[data-page]").forEach(el=>{el.hidden=el.dataset.page!==id})};const showHour=h=>{qa(".tabs button[data-hour]").forEach(el=>{const on=el.dataset.hour===h;el.classList.toggle("active",on);el.setAttribute("aria-pressed",String(on))});qa("[data-psalm-tabs]").forEach(el=>{el.hidden=el.dataset.psalmTabs!==h});const tabs=q('[data-psalm-tabs="'+h+'"]');const selected=q("button.active",tabs)||q("button",tabs);if(selected)showPsalm(selected.dataset.psalm,h)};document.addEventListener("click",e=>{const target=e.target instanceof Element?e.target:null;if(!target)return;const hourButton=target.closest(".tabs [data-hour]");const psalmButton=target.closest("[data-psalm]");const note=target.closest(".note");if(hourButton)showHour(hourButton.dataset.hour);if(psalmButton)showPsalm(psalmButton.dataset.psalm,psalmButton.dataset.hour);if(note){qa(".note.open").forEach(el=>{if(el!==note)el.classList.remove("open")});note.classList.toggle("open")}});showHour("sixpsalms")})();<\/script></body></html>`;
+<script>(()=>{const q=(s,r=document)=>r.querySelector(s),qa=(s,r=document)=>[...r.querySelectorAll(s)];const showPsalm=(id,h)=>{const tabs=q('[data-psalm-tabs="'+h+'"]');if(!tabs)return;qa("button",tabs).forEach(el=>{const on=el.dataset.psalm===id;el.classList.toggle("active",on);el.setAttribute("aria-pressed",String(on))});qa("[data-page]").forEach(el=>{el.hidden=el.dataset.page!==id})};const showHour=h=>{qa(".tabs button[data-hour]").forEach(el=>{const on=el.dataset.hour===h;el.classList.toggle("active",on);el.setAttribute("aria-pressed",String(on))});qa("[data-psalm-tabs]").forEach(el=>{el.hidden=el.dataset.psalmTabs!==h});const tabs=q('[data-psalm-tabs="'+h+'"]');const selected=q("button.active",tabs)||q("button",tabs);if(selected)showPsalm(selected.dataset.psalm,h)};document.addEventListener("click",e=>{const target=e.target instanceof Element?e.target:null;if(!target)return;const hourButton=target.closest(".tabs [data-hour]");const psalmButton=target.closest("[data-psalm]");const note=target.closest(".note");if(hourButton)showHour(hourButton.dataset.hour);if(psalmButton)showPsalm(psalmButton.dataset.psalm,psalmButton.dataset.hour);if(note){qa(".note.open").forEach(el=>{if(el!==note)el.classList.remove("open")});note.classList.toggle("open")}});showHour(${JSON.stringify(firstService)})})();<\/script></body></html>`;
     const url = URL.createObjectURL(new Blob(["\ufeff", html], { type: "text/html;charset=utf-8" }));
     const a = document.createElement("a");
     a.href = url;
@@ -384,21 +428,23 @@ export default function Home() {
   }
   async function importData(file?: File) {
     if (!file) return;
-    try { const parsed=JSON.parse(await file.text()); setData(safeStore(parsed.data||parsed)); if(typeof parsed.commonErrors==="string"){setCommonErrors(parsed.commonErrors);commonValueRef.current=parsed.commonErrors;commonHistoryRef.current=[parsed.commonErrors];commonHistoryIndexRef.current=0;if(commonRef.current)commonRef.current.innerHTML=parsed.commonErrors} } catch { alert("Не удалось прочитать файл. Выберите резервную копию JSON."); }
+    try { const parsed=JSON.parse(await file.text()); setData(safeStore(parsed.data||parsed)); if(parsed.serviceTitles)setServiceTitles(parsed.serviceTitles); if(typeof parsed.commonErrors==="string"){setCommonErrors(parsed.commonErrors);commonValueRef.current=parsed.commonErrors;commonHistoryRef.current=[parsed.commonErrors];commonHistoryIndexRef.current=0;if(commonRef.current)commonRef.current.innerHTML=parsed.commonErrors} } catch { alert("Не удалось прочитать файл. Выберите резервную копию JSON."); }
   }
 
   return <main>
-    <header className="topbar"><div><p className="eyebrow">ОБРАТНАЯ СВЯЗЬ ЧТЕЦУ</p><h1>Молитвословия Часослова</h1></div><div className="actions"><span className="saved"><i/> Сохранено · {noteCount} замечаний</span><button className="ghost" onClick={() => fileRef.current?.click()}>Импорт</button><button className="ghost" onClick={exportData}>Резервная копия</button><button className="dark" onClick={exportStandaloneHtml}>Скачать заполненный HTML</button><input ref={fileRef} hidden type="file" accept="application/json" onChange={(e) => importData(e.target.files?.[0])}/></div></header>
+    <header className="topbar"><div><p className="eyebrow">ОБРАТНАЯ СВЯЗЬ ЧТЕЦУ</p><h1>Молитвословия Часослова</h1></div><div className="actions"><span className="saved"><i/> Сохранено · {noteCount} замечаний</span><button className="ghost" onClick={()=>setBuilderOpen(true)}>Конструктор</button><button className="ghost" onClick={()=>{chooseReviewed();setExportPickerOpen(true)}}>Что сохранить</button><button className="ghost" onClick={() => fileRef.current?.click()}>Импорт</button><button className="ghost" onClick={exportData}>Резервная копия</button><button className="dark" onClick={exportStandaloneHtml}>Скачать заполненный HTML</button><input ref={fileRef} hidden type="file" accept="application/json" onChange={(e) => importData(e.target.files?.[0])}/></div></header>
     <section className="hero"><div><p className="kicker">Рабочая тетрадь проверяющего</p><h2>Наглядная обратная<br/><em>связь чтецу</em></h2><p className="lead">Начинающий чтец записывает чтение на диктофон, а проверяющий отмечает ошибки непосредственно в молитвословиях Часослова.</p></div><div className="steps"><span>01</span><p><b>Выберите службу</b><br/>и откройте нужное молитвословие</p><span>02</span><p><b>Выделите ошибочно прочитанный фрагмент</b><br/>и добавьте наглядное замечание</p><span>03</span><p><b>Скачайте заполненный HTML</b><br/>и передайте обратную связь чтецу</p></div></section>
-    <nav className="hourTabs" aria-label="Выбор службы">{HOURS.map((h) => <button key={h} className={hour===h?"active":""} onClick={() => {setHour(h);setSelection(null)}}><small>{h==="sixpsalms"?"УТРЕНЯ":"ЧАС"}</small><strong>{h==="sixpsalms"?"6 пс.":h}</strong><span>{hourTitle(h)} · {data[h].reduce((s,p)=>s+p.notes.length,0)} замечаний</span></button>)}</nav>
+    <nav className="hourTabs" aria-label="Выбор службы">{serviceIds.map((h) => <button key={h} className={hour===h?"active":""} onClick={() => {setHour(h);setSelection(null)}}><small>{h==="sixpsalms"?"УТРЕНЯ":HOURS.includes(h)?"ЧАС":"СЛУЖБА"}</small><strong>{h==="sixpsalms"?"6 пс.":HOURS.includes(h)?h:"＋"}</strong><span>{hourTitle(h)} · {(data[h]||[]).reduce((s,p)=>s+p.notes.length,0)} замечаний</span></button>)}</nav>
     <details className="commonErrors commonErrorsCollapse"><summary><span><span className="kicker">ОБЩИЕ ЗАМЕЧАНИЯ</span><strong>Общие замечания к чтению</strong></span><span className="collapseToggle">Развернуть</span></summary><div className="commonErrorsContent"><div><p>То, что относится сразу ко всему чтению. Получатель увидит текст именно в таком виде.</p></div><div className="richWrap"><div className="richToolbar" aria-label="Оформление общих замечаний"><button title="Отменить (Ctrl+Z)" onMouseDown={e=>{e.preventDefault();commonUndo(-1)}}>↶</button><button title="Вернуть (Ctrl+Shift+Z)" onMouseDown={e=>{e.preventDefault();commonUndo(1)}}>↷</button>{[["bold","B","Жирный"],["italic","I","Курсив"],["underline","U","Подчёркивание"],["strikeThrough","S","Зачёркивание"],["insertUnorderedList","•","Маркерованный список"],["insertOrderedList","1.","Нумерованный список"]].map(([cmd,caption,title])=><button key={cmd} title={title} onMouseDown={e=>{e.preventDefault();commonCommand(cmd)}}>{caption}</button>)}<span className="toolbarDivider"/>{(["stress","omission","replacement","extra"] as const).map(tag=><button className={`semanticTool tag-${tag}`} key={tag} title={`${tagMeta(tag).tip}. Сначала выделите фрагмент.`} onMouseDown={e=>{e.preventDefault();commonSemanticMark(tag)}}>{tagMeta(tag).label}</button>)}</div><div ref={commonRef} className="richEditor" contentEditable suppressContentEditableWarning aria-label="Общие замечания к чтению" onMouseUp={saveCommonRange} onKeyUp={saveCommonRange} onInput={e=>rememberCommon(e.currentTarget.innerHTML)} onBlur={()=>setCommonErrors(commonValueRef.current)} onKeyDown={e=>{if((e.ctrlKey||e.metaKey)&&e.code==="KeyZ"){e.preventDefault();commonUndo(e.shiftKey?1:-1)}}} /></div></div></details>
     <section className="workspace"><div className="sectionTitle"><span>{hour==="sixpsalms"?"☦":`0${hour}`}</span><div><p>ТЕКСТЫ СЛУЖБЫ</p><h3>{hourTitle(hour)}</h3></div></div>
     <nav className="psalmTabs" aria-label={`Тексты службы «${hourTitle(hour)}»`}>{data[hour].map((item) => <button key={item.id} className={openPsalm[hour]===item.id?"active":""} onClick={()=>{setOpenPsalm(old=>({...old,[hour]:item.id}));setSelection(null)}}><span>{item.kind==="prayer"?"Молитва":"Псалом"}</span><strong>{item.kind==="prayer"?item.title:item.number}</strong><small>{item.notes.length ? `${item.notes.length} замеч.` : "Без замечаний"}</small></button>)}</nav>
     <div className="psalms">{data[hour].filter(psalm=>psalm.id===openPsalm[hour]).map((psalm) => <article className="psalmCard" key={psalm.id}>
       <div className="cardHead"><div><p>{psalm.kind==="prayer"?"МОЛИТВА":"ПСАЛОМ"}</p><h4>{psalm.kind==="prayer"?psalm.title:psalm.number}</h4></div><span>{psalm.notes.length?`${psalm.notes.length} замеч.`:"Без замечаний"}</span></div>
-      {editing===psalm.id ? <div className="editor"><textarea autoFocus value={draft} onChange={(e)=>setDraft(e.target.value)} placeholder="Введите полный текст…"/><div><button className="ghost" onClick={()=>setEditing(null)}>Отмена</button><button className="dark" onClick={()=>saveText(psalm)}>Сохранить текст</button></div><p>При изменении текста прежние отметки этого текста будут удалены.</p></div> : <><div className="psalmText" onMouseUp={(e)=>captureSelection(psalm,e.currentTarget,e.target)}>{renderText(psalm)}</div><div className="cardFoot"><button onClick={()=>{setEditing(psalm.id);setDraft(psalm.text)}}>Изменить текст</button><span>Выделите фразу, чтобы оставить замечание</span></div></>}
-      {psalm.notes.length>0 && <details className="notesDetails"><summary><span><small>ЗАМЕЧАНИЯ К ТЕКСТУ</small><strong>{psalm.notes.length} замечаний</strong></span><span className="collapseToggle">Развернуть</span></summary><div className="notesList">{psalm.notes.map((n,i)=><div key={n.id}><b>{i+1}</b><p><strong>«{psalm.text.slice(n.start,n.end)}»</strong><span className="tagRow">{(n.tags||[]).map(tag=><span className={`tag tag-${tag}`} title={tagMeta(tag).tip} key={tag}>{tagMeta(tag).label}</span>)}</span><span className="noteDescription">{renderFormattedComment(n.text)}</span></p><button className="editNote" aria-label="Редактировать замечание" onClick={()=>openNoteEditor(psalm,n)}>Изменить</button><button aria-label="Удалить замечание" onClick={()=>updatePsalm(psalm.id,p=>({...p,notes:p.notes.filter(x=>x.id!==n.id)}))}>×</button></div>)}</div></details>}
+      {editing===psalm.id ? <div className="editor"><textarea ref={draftRef} autoFocus value={draft} onChange={(e)=>setDraft(e.target.value)} placeholder="Введите полный текст…"/><div><button className="ghost" onClick={accentDraft}>◌́ Поставить ударение</button><button className="ghost" onClick={()=>setEditing(null)}>Отмена</button><button className="dark" onClick={()=>saveText(psalm)}>Сохранить текст</button></div><p>При изменении текста прежние отметки этого текста будут удалены.</p></div> : <><div className="psalmText" onMouseUp={(e)=>captureSelection(psalm,e.currentTarget,e.target)}>{renderText(psalm)}</div><div className="cardFoot"><button onClick={()=>{setEditing(psalm.id);setDraft(psalm.text)}}>Изменить текст</button><span>Выделите фразу, чтобы оставить замечание</span></div></>}
+      {psalm.notes.length>0 && <details className="notesDetails"><summary><span><small>ЗАМЕЧАНИЯ К ТЕКСТУ</small><strong>{psalm.notes.length} замечаний</strong></span><span className="collapseToggle">Развернуть</span></summary><div className="notesList">{psalm.notes.map((n,i)=><div key={n.id}><b>{i+1}</b><p><strong>«{psalm.text.slice(n.start,n.end)}»</strong><span className="tagRow">{(n.tags||[]).map(tag=><span className={`tag tag-${tag}`} title={tagMeta(tag).tip} key={tag}>{tagMeta(tag).label}</span>)}</span><span className="noteDescription">{renderFormattedComment(n.text)}</span></p><button className="promoteNote" title="Перенести размеченную пару в общие ошибки" onClick={()=>promoteToCommon(psalm,n)}>В общие</button><button className="editNote" aria-label="Редактировать замечание" onClick={()=>openNoteEditor(psalm,n)}>Изменить</button><button aria-label="Удалить замечание" onClick={()=>updatePsalm(psalm.id,p=>({...p,notes:p.notes.filter(x=>x.id!==n.id)}))}>×</button></div>)}</div></details>}
     </article>)}</div></section>
+    {builderOpen&&<div className="modalShade" onMouseDown={()=>setBuilderOpen(false)}><section className="modal builderModal" onMouseDown={e=>e.stopPropagation()}><p>КОНСТРУКТОР СЛУЖБ</p><h3>Добавьте службу или текст</h3><label>Новая служба</label><div className="inlineForm"><input value={newServiceTitle} onChange={e=>setNewServiceTitle(e.target.value)} placeholder="Например, Вечерня"/><button className="dark" onClick={addService}>Добавить службу</button></div><hr/><label>Новая вкладка в разделе «{hourTitle(hour)}»</label><input value={newTextTitle} onChange={e=>setNewTextTitle(e.target.value)} placeholder="Название молитвы или псалма"/><div className="editorTools"><button className="ghost" onClick={()=>{const el=document.querySelector<HTMLTextAreaElement>('.builderText');if(!el)return;const pos=el.selectionStart;setNewTextBody(newTextBody.slice(0,pos)+'́'+newTextBody.slice(pos));requestAnimationFrame(()=>el.focus())}}>◌́ Ударение</button></div><textarea className="builderText" value={newTextBody} onChange={e=>setNewTextBody(e.target.value)} placeholder="Полный текст…"/><div><button className="ghost" onClick={()=>setBuilderOpen(false)}>Закрыть</button><button className="dark" onClick={addTextToService}>Добавить вкладку</button></div></section></div>}
+    {exportPickerOpen&&<div className="modalShade" onMouseDown={()=>setExportPickerOpen(false)}><section className="modal exportModal" onMouseDown={e=>e.stopPropagation()}><p>СОСТАВ РЕЗУЛЬТАТА</p><h3>Что увидит чтец</h3><div className="pickerActions"><button className="ghost" onClick={chooseReviewed}>Только с замечаниями</button><button className="ghost" onClick={()=>setExportSelection(new Set(serviceIds.flatMap(service=>(data[service]||[]).map(item=>exportKey(service,item.id)))))}>Выбрать всё</button><button className="ghost" onClick={()=>setExportSelection(new Set())}>Снять всё</button></div><div className="exportTree">{serviceIds.map(service=><fieldset key={service}><legend>{hourTitle(service)}</legend>{(data[service]||[]).map(item=><label key={item.id}><input type="checkbox" checked={exportSelection.has(exportKey(service,item.id))} onChange={()=>toggleExport(service,item.id)}/><span>{item.title||`Псалом ${item.number}`}</span><small>{item.notes.length} замеч.</small></label>)}</fieldset>)}</div><div><button className="ghost" onClick={()=>setExportPickerOpen(false)}>Готово</button><button className="dark" onClick={()=>{setExportPickerOpen(false);exportStandaloneHtml()}}>Скачать выбранное</button></div></section></div>}
     {(selection||editingNote) && <div className="modalShade" onMouseDown={editingNote?closeNoteEditor:cancelSelection}>
       <section className="modal" onMouseDown={(e)=>e.stopPropagation()}>
         <p>{editingNote?"РЕДАКТИРОВАНИЕ ЗАМЕЧАНИЯ":"НОВОЕ ЗАМЕЧАНИЕ"}</p>
