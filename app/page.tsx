@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 
 type Hour = "3" | "6";
-type Note = { id: string; start: number; end: number; text: string };
+type Note = { id: string; start: number; end: number; text: string; quote?: string };
 type Psalm = { id: string; number: string; text: string; notes: Note[] };
 type Store = Record<Hour, Psalm[]>;
 
@@ -87,14 +87,26 @@ export default function Home() {
     const selected = window.getSelection();
     if (!selected || selected.isCollapsed || !selected.rangeCount || !element.contains(selected.anchorNode) || !element.contains(selected.focusNode)) return;
     const range = selected.getRangeAt(0);
+    const cleanText = (source: Range) => {
+      const fragment = source.cloneContents();
+      const holder = document.createElement("div");
+      holder.appendChild(fragment);
+      holder.querySelectorAll(".tooltip").forEach((node) => node.remove());
+      return holder.textContent || "";
+    };
     const before = range.cloneRange(); before.selectNodeContents(element); before.setEnd(range.startContainer, range.startOffset);
-    const start = before.toString().length, quote = range.toString();
+    const start = cleanText(before).length, quote = cleanText(range);
     if (quote.trim()) { setSelection({ psalmId: psalm.id, start, end: start + quote.length, quote }); setComment(""); }
+  }
+  function cancelSelection() {
+    setSelection(null);
+    setComment("");
+    window.getSelection()?.removeAllRanges();
   }
   function addNote() {
     if (!selection || !comment.trim()) return;
-    updatePsalm(selection.psalmId, (p) => ({ ...p, notes: [...p.notes.filter((n) => selection.end <= n.start || selection.start >= n.end), { id: crypto.randomUUID(), start: selection.start, end: selection.end, text: comment.trim() }].sort((a,b) => a.start-b.start) }));
-    setSelection(null); window.getSelection()?.removeAllRanges();
+    updatePsalm(selection.psalmId, (p) => ({ ...p, notes: [...p.notes.filter((n) => selection.end <= n.start || selection.start >= n.end), { id: crypto.randomUUID(), start: selection.start, end: selection.end, text: comment.trim(), quote: selection.quote }].sort((a,b) => a.start-b.start) }));
+    cancelSelection();
   }
   function renderText(psalm: Psalm) {
     const parts: React.ReactNode[] = []; let cursor = 0;
@@ -159,7 +171,7 @@ export default function Home() {
       {editing===psalm.id ? <div className="editor"><textarea autoFocus value={draft} onChange={(e)=>setDraft(e.target.value)} placeholder="Вставьте сюда полный текст псалма…"/><div><button className="ghost" onClick={()=>setEditing(null)}>Отмена</button><button className="dark" onClick={()=>saveText(psalm)}>Сохранить текст</button></div><p>При изменении текста прежние отметки этого псалма будут удалены.</p></div> : psalm.text ? <><div className="psalmText" onMouseUp={(e)=>captureSelection(psalm,e.currentTarget)}>{renderText(psalm)}</div><div className="cardFoot"><button onClick={()=>{setEditing(psalm.id);setDraft(psalm.text)}}>Изменить текст</button><span>Выделите фразу, чтобы оставить замечание</span></div></> : <button className="empty" onClick={()=>{setEditing(psalm.id);setDraft("")}}><b>＋</b><span><strong>Вставить текст псалма</strong><small>Текст нужен для разметки ошибок</small></span></button>}
       {psalm.notes.length>0 && <div className="notesList">{psalm.notes.map((n,i)=><div key={n.id}><b>{i+1}</b><p><strong>«{psalm.text.slice(n.start,n.end)}»</strong><br/>{n.text}</p><button aria-label="Удалить замечание" onClick={()=>updatePsalm(psalm.id,p=>({...p,notes:p.notes.filter(x=>x.id!==n.id)}))}>×</button></div>)}</div>}
     </article>)}</div></section>
-    {selection && <div className="modalShade" onMouseDown={()=>setSelection(null)}><section className="modal" onMouseDown={(e)=>e.stopPropagation()}><p>НОВОЕ ЗАМЕЧАНИЕ</p><h3>«{selection.quote}»</h3><label>В чём ошибка?<textarea autoFocus value={comment} onChange={(e)=>setComment(e.target.value)} onKeyDown={(e)=>{if(e.key==="Enter"&&(e.metaKey||e.ctrlKey))addNote()}} placeholder="Например: неверное ударение, пропущен звук…"/></label><div><button className="ghost" onClick={()=>setSelection(null)}>Отмена</button><button className="dark" onClick={addNote} disabled={!comment.trim()}>Добавить комментарий</button></div><small>Ctrl / ⌘ + Enter — сохранить</small></section></div>}
+    {selection && <div className="modalShade" onMouseDown={cancelSelection}><section className="modal" onMouseDown={(e)=>e.stopPropagation()}><p>НОВОЕ ЗАМЕЧАНИЕ</p><h3>«{selection.quote}»</h3><label>В чём ошибка?<textarea autoFocus value={comment} onChange={(e)=>setComment(e.target.value)} onKeyDown={(e)=>{if(e.key==="Escape")cancelSelection();if(e.key==="Enter"&&(e.metaKey||e.ctrlKey))addNote()}} placeholder="Например: неверное ударение, пропущен звук…"/></label><div><button className="ghost" onClick={cancelSelection}>Отмена</button><button className="dark" onClick={addNote} disabled={!comment.trim()}>Добавить комментарий</button></div><small>Ctrl / ⌘ + Enter — сохранить</small></section></div>}
     <footer>Данные хранятся в этом браузере. Для переноса на другое устройство скачайте копию.</footer>
   </main>;
 }
