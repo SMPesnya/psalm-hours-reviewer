@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 
 type Hour = "3" | "6";
 type Note = { id: string; start: number; end: number; text: string; quote?: string };
-type Psalm = { id: string; number: string; text: string; notes: Note[] };
+type Psalm = { id: string; number: string; title?: string; kind?: "psalm" | "prayer"; text: string; notes: Note[] };
 type Store = Record<Hour, Psalm[]>;
 
 const TEXTS: Record<string, string> = {
@@ -16,9 +16,27 @@ const TEXTS: Record<string, string> = {
   "90": `Живы́й в по́мощи Вы́шняго, в кро́ве Бо́га Небе́снаго водвори́тся. Рече́т Го́сподеви: Засту́пник мой еси́ и Прибе́жище мое́, Бог мой, и упова́ю на Него́. Я́ко Той изба́вит тя от се́ти ло́вчи и от словесе́ мяте́жна. Плещма́ Свои́ма осени́т тя, и под криле́ Его́ наде́ешися; ору́жием обы́дет тя и́стина Его́. Не убои́шися от стра́ха нощна́го, от стрелы́ летя́щия во дни, от ве́щи во тме́ преходя́щия, от сря́ща и бе́са полу́деннаго. Паде́т от страны́ твоея́ ты́сяща, и тма́ одесну́ю тебе́, к тебе́ же не прибли́жится. Оба́че очи́ма твои́ма смо́триши и воздая́ние гре́шников у́зриши. Я́ко Ты, Го́споди, упова́ние мое́; Вы́шняго положи́л еси́ прибе́жище твое́. Не прии́дет к тебе́ зло, и ра́на не прибли́жится телеси́ твоему́. Я́ко А́нгелом Свои́м запове́сть о тебе́, сохрани́ти тя во всех путе́х твои́х. На рука́х во́змут тя, да не когда́ преткне́ши о ка́мень но́гу твою́. На а́спида и васили́ска насту́пиши и попере́ши льва и зми́я. Я́ко на Мя упова́, и изба́влю и; покры́ю и, я́ко позна́ и́мя Мое́. Воззове́т ко Мне, и услы́шу его́; с ним есмь в ско́рби, изму́ его́ и просла́влю его́. Долгото́ю дней испо́лню его́ и явлю́ ему́ спасе́ние Мое́.`,
 };
 
+const PRAYERS: Record<string, string> = {
+  "3-theotokion": `Богоро́дице, Ты еси́ лоза́ и́стинная, возрасти́вшая нам Плод живота́; Тебе́ мо́лимся: моли́ся, Влады́чице, со святы́ми апо́столы поми́ловати ду́ши на́ша.`,
+  "common-hour": `И́же на вся́кое вре́мя и на вся́кий час, на Небеси́ и на земли́ покланя́емый и сла́вимый, Христе́ Бо́же, Долготерпели́ве, Многоми́лостиве, Многоблагоутро́бне, И́же пра́ведныя любя́й и гре́шныя ми́луяй, И́же вся зовы́й ко спасе́нию обеща́ния ра́ди бу́дущих благ. Сам, Го́споди, приими́ и на́ша в час сей моли́твы и испра́ви живо́т наш к за́поведем Твои́м; ду́ши на́ша освяти́, телеса́ очи́сти, помышле́ния испра́ви, мы́сли очи́сти и изба́ви нас от вся́кия ско́рби, зол и боле́зней; огради́ нас святы́ми Твои́ми А́нгелы, да ополче́нием их соблюда́еми и наставля́еми, дости́гнем в соедине́ние ве́ры и в ра́зум непристу́пныя Твоея́ сла́вы, я́ко благослове́н еси́ во ве́ки веко́в. Ами́нь.`,
+  "3-mardarius": `Влады́ко Бо́же О́тче Вседержи́телю, Го́споди Сы́не Единоро́дный Иису́се Христе́ и Святы́й Ду́ше, Еди́но Божество́, Еди́на Си́ла, поми́луй мя, гре́шнаго, и и́миже ве́си судьба́ми спаси́ мя, недосто́йнаго раба́ Твоего́, я́ко благослове́н еси́ во ве́ки веко́в. Ами́нь.`,
+  "6-theotokion": `Я́ко не и́мамы дерзнове́ния за премно́гия грехи́ на́ша, Ты, И́же от Тебе́ Ро́ждшагося, моли́, Богоро́дице Де́во: мно́го бо мо́жет моле́ние Ма́тернее ко благосе́рдию Влады́ки. Не пре́зри гре́шных мольбы́, Всечи́стая, я́ко Ми́лостив есть и спасти́ моги́й, И́же и страда́ти о нас изво́ливый.`,
+  "6-basil": `Бо́же и Го́споди сил и всея́ тва́ри Соде́телю, И́же за милосе́рдие безприкла́дныя ми́лости Твоея́ Единоро́днаго Сы́на Твоего́, Го́спода на́шего Иису́са Христа́, низпосла́вый на спасе́ние ро́да на́шего и честны́м Его́ Кресто́м рукописа́ние грех на́ших растерза́вый, и победи́вый тем нача́ла и вла́сти тьмы́. Сам, Влады́ко Человеколю́бче, приими́ и нас, гре́шных, благода́рственныя сия́ и моле́бныя моли́твы, и изба́ви нас от вся́каго всегуби́тельнаго и мра́чнаго прегреше́ния и всех озло́бити нас и́щущих ви́димых и неви́димых враг. Пригвозди́ стра́ху Твоему́ пло́ти на́ша и не уклони́ серде́ц на́ших в словеса́ или́ помышле́ния лука́вствия, но любо́вию Твое́ю уязви́ ду́ши на́ша, да к Тебе́ всегда́ взира́юще и от Тебе́ све́том наставля́еми, Тебе́, непристу́пнаго и присносу́щнаго зря́ще Све́та, непреста́нное испове́дание и благодаре́ние возсыла́ем, Безнача́льному Отцу́ со Единоро́дным Твои́м Сы́ном и Всесвяты́м, и Благи́м, и Животворя́щим Твои́м Ду́хом, ны́не и при́сно и во ве́ки веко́в. Ами́нь.`,
+};
+
 const INITIAL: Store = {
-  "3": ["16", "24", "50"].map((number) => ({ id: `3-${number}`, number, text: TEXTS[number], notes: [] })),
-  "6": ["53", "54", "90"].map((number) => ({ id: `6-${number}`, number, text: TEXTS[number], notes: [] })),
+  "3": [
+    ...["16", "24", "50"].map((number) => ({ id: `3-${number}`, number, kind: "psalm" as const, text: TEXTS[number], notes: [] })),
+    {id:"3-theotokion",number:"",title:"Богородичен",kind:"prayer",text:PRAYERS["3-theotokion"],notes:[]},
+    {id:"3-common-hour",number:"",title:"Иже на всякое время",kind:"prayer",text:PRAYERS["common-hour"],notes:[]},
+    {id:"3-mardarius",number:"",title:"Молитва святого Мардария",kind:"prayer",text:PRAYERS["3-mardarius"],notes:[]},
+  ],
+  "6": [
+    ...["53", "54", "90"].map((number) => ({ id: `6-${number}`, number, kind: "psalm" as const, text: TEXTS[number], notes: [] })),
+    {id:"6-theotokion",number:"",title:"Богородичен",kind:"prayer",text:PRAYERS["6-theotokion"],notes:[]},
+    {id:"6-common-hour",number:"",title:"Иже на всякое время",kind:"prayer",text:PRAYERS["common-hour"],notes:[]},
+    {id:"6-basil",number:"",title:"Молитва святого Василия Великого",kind:"prayer",text:PRAYERS["6-basil"],notes:[]},
+  ],
 };
 
 const withoutStress = (value: string) => value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").normalize("NFC");
@@ -56,7 +74,11 @@ function safeStore(value: unknown): Store {
     }
     return {...p, text: savedText, notes: p.notes || []};
   };
-  return {"3": parsed["3"].map(restorePsalm), "6": parsed["6"].map(restorePsalm)};
+  const merge = (h: Hour) => INITIAL[h].map(base => {
+    const saved = parsed[h].find(item => item.id === base.id);
+    return saved ? restorePsalm({...base, ...saved}) : base;
+  });
+  return {"3": merge("3"), "6": merge("6")};
 }
 
 export default function Home() {
@@ -68,13 +90,16 @@ export default function Home() {
   const [draft, setDraft] = useState("");
   const [selection, setSelection] = useState<{ psalmId: string; start: number; end: number; quote: string } | null>(null);
   const [comment, setComment] = useState("");
+  const [editingNote, setEditingNote] = useState<{psalmId:string; noteId:string} | null>(null);
+  const [commonErrors, setCommonErrors] = useState("");
   const fileRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    try { const saved = localStorage.getItem("psalm-review-v1"); if (saved) setData(safeStore(JSON.parse(saved))); } catch {}
+    try { const saved = localStorage.getItem("psalm-review-v1"); if (saved) setData(safeStore(JSON.parse(saved))); const common=localStorage.getItem("psalm-common-errors-v1"); if(common)setCommonErrors(common); } catch {}
     setReady(true);
   }, []);
   useEffect(() => { if (ready) localStorage.setItem("psalm-review-v1", JSON.stringify(data)); }, [data, ready]);
+  useEffect(() => { if (ready) localStorage.setItem("psalm-common-errors-v1", commonErrors); }, [commonErrors, ready]);
 
   const noteCount = useMemo(() => [...data["3"], ...data["6"]].reduce((sum, p) => sum + p.notes.length, 0), [data]);
   const updatePsalm = (id: string, fn: (p: Psalm) => Psalm) => setData((old) => ({ ...old, [hour]: old[hour].map((p) => p.id === id ? fn(p) : p) }));
@@ -108,6 +133,11 @@ export default function Home() {
     updatePsalm(selection.psalmId, (p) => ({ ...p, notes: [...p.notes.filter((n) => selection.end <= n.start || selection.start >= n.end), { id: crypto.randomUUID(), start: selection.start, end: selection.end, text: comment.trim(), quote: selection.quote }].sort((a,b) => a.start-b.start) }));
     cancelSelection();
   }
+  function saveEditedNote() {
+    if (!editingNote || !comment.trim()) return;
+    updatePsalm(editingNote.psalmId, p => ({...p, notes:p.notes.map(n=>n.id===editingNote.noteId?{...n,text:comment.trim()}:n)}));
+    setEditingNote(null); setComment("");
+  }
   function renderText(psalm: Psalm) {
     const parts: React.ReactNode[] = []; let cursor = 0;
     psalm.notes.forEach((note) => {
@@ -118,7 +148,7 @@ export default function Home() {
     parts.push(psalm.text.slice(cursor)); return parts;
   }
   function exportData() {
-    const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }));
+    const url = URL.createObjectURL(new Blob([JSON.stringify({data, commonErrors}, null, 2)], { type: "application/json" }));
     const a = document.createElement("a"); a.href = url; a.download = `proverka-psalmov-${new Date().toISOString().slice(0,10)}.json`; a.click(); URL.revokeObjectURL(url);
   }
   function exportStandaloneHtml() {
@@ -135,16 +165,17 @@ export default function Home() {
       return result + escapeHtml(psalm.text.slice(cursor));
     };
     const hoursHtml = (["3", "6"] as Hour[]).map((h) => `<button class="${h === "3" ? "active" : ""}" data-hour="${h}" aria-pressed="${h === "3"}"><strong>${h}-й час</strong><span>${countForHour(h)} замечаний</span></button>`).join("");
-    const psalmTabsHtml = (["3", "6"] as Hour[]).map((h) => `<nav class="psalms" data-psalm-tabs="${h}"${h === "3" ? "" : " hidden"}>${data[h].map((psalm, index) => `<button class="${index === 0 ? "active" : ""}" data-psalm="${escapeHtml(psalm.id)}" data-hour="${h}" aria-pressed="${index === 0}"><strong>Псалом ${escapeHtml(psalm.number)}</strong><span>${psalm.notes.length ? `${psalm.notes.length} замеч.` : "Без замечаний"}</span></button>`).join("")}</nav>`).join("");
+    const label = (item: Psalm) => item.kind === "prayer" ? (item.title || "Молитва") : `Псалом ${item.number}`;
+    const psalmTabsHtml = (["3", "6"] as Hour[]).map((h) => `<nav class="psalms" data-psalm-tabs="${h}"${h === "3" ? "" : " hidden"}>${data[h].map((psalm, index) => `<button class="${index === 0 ? "active" : ""}" data-psalm="${escapeHtml(psalm.id)}" data-hour="${h}" aria-pressed="${index === 0}"><strong>${escapeHtml(label(psalm))}</strong><span>${psalm.notes.length ? `${psalm.notes.length} замеч.` : "Без замечаний"}</span></button>`).join("")}</nav>`).join("");
     const pagesHtml = (["3", "6"] as Hour[]).flatMap((h) => data[h].map((psalm, index) => {
       const notes = psalm.notes.length ? `<div class="list">${psalm.notes.map((note, noteIndex) => `<div class="item"><b>${noteIndex + 1}</b><p><strong>«${escapeHtml(psalm.text.slice(note.start, note.end))}»</strong><br>${escapeHtml(note.text)}</p></div>`).join("")}</div>` : `<div class="empty">К этому псалму замечаний нет.</div>`;
-      return `<article data-page="${escapeHtml(psalm.id)}" data-hour="${h}"${h === "3" && index === 0 ? "" : " hidden"}><div class="head"><h2>Псалом ${escapeHtml(psalm.number)}</h2><span>${psalm.notes.length ? `${psalm.notes.length} замечаний` : "Без замечаний"}</span></div><div class="text">${markedText(psalm)}</div>${notes}</article>`;
+      return `<article data-page="${escapeHtml(psalm.id)}" data-hour="${h}"${h === "3" && index === 0 ? "" : " hidden"}><div class="head"><h2>${escapeHtml(label(psalm))}</h2><span>${psalm.notes.length ? `${psalm.notes.length} замечаний` : "Без замечаний"}</span></div><div class="text">${markedText(psalm)}</div>${notes}</article>`;
     })).join("");
     const html = `<!doctype html>
 <html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Псалмы 3-го и 6-го часа — замечания</title><style>
 :root{--ink:#17211f;--paper:#f4f1e8;--line:#d2ccbd;--red:#a43e2f;--green:#38564d}*{box-sizing:border-box}[hidden]{display:none!important}body{margin:0;background:var(--paper);color:var(--ink);font-family:Arial,sans-serif}button{font:inherit;cursor:pointer}.top{padding:28px clamp(20px,7vw,100px);display:flex;justify-content:space-between;align-items:end;border-bottom:1px solid var(--line);background:#f8f6ef}.eyebrow{margin:0 0 7px;color:var(--red);font-size:10px;font-weight:800;letter-spacing:.22em}.top h1{margin:0;font:700 clamp(25px,4vw,40px) Georgia,serif}.date{font-size:12px;color:#6f7874}.intro{padding:36px clamp(20px,7vw,100px) 28px}.intro p{max-width:720px;line-height:1.65;color:#59635f}.tabs{display:grid;grid-template-columns:1fr 1fr;padding:0 clamp(20px,7vw,100px);border-block:1px solid var(--line)}.tabs button,.psalms button{border:0;border-left:1px solid var(--line);background:transparent;padding:18px 24px;text-align:left}.tabs button:last-child{border-right:1px solid var(--line)}.tabs strong{font:38px Georgia}.tabs span{margin-left:16px;font-size:11px;color:#77807c}.tabs .active{background:var(--green);color:white}.tabs .active span{color:#dce5e1}.content{padding:42px clamp(20px,7vw,100px) 80px}.psalms{display:grid;grid-template-columns:repeat(3,1fr);border:1px solid var(--line);border-bottom:0}.psalms button{border-left:0;border-right:1px solid var(--line);background:#eee9dd}.psalms button:last-child{border-right:0}.psalms strong{font:31px Georgia;color:var(--red)}.psalms span{display:block;margin-top:4px;font-size:10px;color:#747d79}.psalms .active{background:#faf8f2;box-shadow:inset 0 4px var(--green)}article{background:#faf8f2;border:1px solid var(--line)}.head{padding:19px 28px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:center}.head h2{font:34px Georgia;margin:0}.head span{font-size:11px;color:#737c78}.text{padding:34px clamp(22px,5vw,70px);font:19px/1.95 Georgia,serif;white-space:pre-wrap}.note{position:relative;background:#e8b55d;border-bottom:2px solid #9a4e2e;padding:1px 0}.tip{visibility:hidden;opacity:0;position:absolute;z-index:5;left:50%;bottom:calc(100% + 10px);transform:translateX(-50%);width:min(260px,80vw);padding:12px 14px;background:var(--ink);color:#fff;font:12px/1.5 Arial;border-radius:2px;transition:.15s}.note:hover .tip,.note:focus .tip,.note.open .tip{visibility:visible;opacity:1}.list{border-top:1px solid var(--line);padding:16px 28px 24px}.item{display:grid;grid-template-columns:25px 1fr;gap:10px;padding:11px 0;border-bottom:1px solid #e2ded4;font-size:13px;line-height:1.55}.item b{color:var(--red)}.item p{margin:0}.empty{padding:42px;color:#78817d;text-align:center}footer{padding:22px;text-align:center;border-top:1px solid var(--line);font-size:11px;color:#77807c}@media(max-width:600px){.top{display:block}.date{margin-top:14px}.tabs{padding:0}.tabs button{padding:15px}.tabs strong{font-size:30px}.tabs span{display:block;margin:4px 0 0}.content{padding:28px 12px 55px}.psalms button{padding:13px 10px}.text{padding:25px 19px;font-size:18px}.tip{position:fixed;left:16px;right:16px;bottom:18px;transform:none;width:auto}.head{padding:16px 20px}}
-</style></head><body><header class="top"><div><p class="eyebrow">ПСАЛМЫ ЧАСОВ</p><h1>3-й и 6-й час</h1></div><div class="date">Подготовлено: ${created}</div></header><section class="intro"><p>В тексте отмечены фрагменты, к которым оставлены замечания. Наведите указатель на выделение или нажмите на него, чтобы прочитать комментарий.</p></section><nav class="tabs" id="hours">${hoursHtml}</nav><main class="content">${psalmTabsHtml}<section id="pages">${pagesHtml}</section></main><footer>Автономный документ · подключение к интернету не требуется</footer>
+</style></head><body><header class="top"><div><p class="eyebrow">ТЕКСТЫ ЧАСОВ</p><h1>3-й и 6-й час</h1></div><div class="date">Подготовлено: ${created}</div></header><section class="intro"><p>В тексте отмечены фрагменты, к которым оставлены замечания. Наведите указатель на выделение или нажмите на него, чтобы прочитать комментарий.</p>${commonErrors.trim()?`<div class="common"><h2>Общие ошибки</h2><p>${escapeHtml(commonErrors).replace(/\n/g,"<br>")}</p></div>`:""}</section><nav class="tabs" id="hours">${hoursHtml}</nav><main class="content">${psalmTabsHtml}<section id="pages">${pagesHtml}</section></main><footer>Автономный документ · подключение к интернету не требуется</footer>
 <script>(()=>{const q=(s,r=document)=>r.querySelector(s),qa=(s,r=document)=>[...r.querySelectorAll(s)];const showPsalm=(id,h)=>{const tabs=q('[data-psalm-tabs="'+h+'"]');if(!tabs)return;qa("button",tabs).forEach(el=>{const on=el.dataset.psalm===id;el.classList.toggle("active",on);el.setAttribute("aria-pressed",String(on))});qa("[data-page]").forEach(el=>{el.hidden=el.dataset.page!==id})};const showHour=h=>{qa(".tabs button[data-hour]").forEach(el=>{const on=el.dataset.hour===h;el.classList.toggle("active",on);el.setAttribute("aria-pressed",String(on))});qa("[data-psalm-tabs]").forEach(el=>{el.hidden=el.dataset.psalmTabs!==h});const tabs=q('[data-psalm-tabs="'+h+'"]');const selected=q("button.active",tabs)||q("button",tabs);if(selected)showPsalm(selected.dataset.psalm,h)};document.addEventListener("click",e=>{const target=e.target instanceof Element?e.target:null;if(!target)return;const hourButton=target.closest(".tabs [data-hour]");const psalmButton=target.closest("[data-psalm]");const note=target.closest(".note");if(hourButton)showHour(hourButton.dataset.hour);if(psalmButton)showPsalm(psalmButton.dataset.psalm,psalmButton.dataset.hour);if(note){qa(".note.open").forEach(el=>{if(el!==note)el.classList.remove("open")});note.classList.toggle("open")}});showHour("3")})();<\/script></body></html>`;
     const url = URL.createObjectURL(new Blob(["\ufeff", html], { type: "text/html;charset=utf-8" }));
     const a = document.createElement("a");
@@ -157,21 +188,22 @@ export default function Home() {
   }
   async function importData(file?: File) {
     if (!file) return;
-    try { setData(safeStore(JSON.parse(await file.text()))); } catch { alert("Не удалось прочитать файл. Выберите резервную копию JSON."); }
+    try { const parsed=JSON.parse(await file.text()); setData(safeStore(parsed.data||parsed)); if(typeof parsed.commonErrors==="string")setCommonErrors(parsed.commonErrors); } catch { alert("Не удалось прочитать файл. Выберите резервную копию JSON."); }
   }
 
   return <main>
     <header className="topbar"><div><p className="eyebrow">ПСАЛМЫ ЧАСОВ</p><h1>3-й и 6-й час</h1></div><div className="actions"><span className="saved"><i/> Сохранено · {noteCount} замечаний</span><button className="ghost" onClick={() => fileRef.current?.click()}>Импорт</button><button className="ghost" onClick={exportData}>Резервная копия</button><button className="dark" onClick={exportStandaloneHtml}>Скачать заполненный HTML</button><input ref={fileRef} hidden type="file" accept="application/json" onChange={(e) => importData(e.target.files?.[0])}/></div></header>
     <section className="hero"><div><p className="kicker">Рабочая тетрадь</p><h2>Псалмы 3-го<br/>и <em>6-го часа</em></h2><p className="lead">Тексты псалмов и комментарии к отдельным фрагментам чтения.</p></div><div className="steps"><span>01</span><p><b>Выберите час</b><br/>и откройте нужный псалом</p><span>02</span><p><b>Найдите выделенный фрагмент</b><br/>в тексте или в списке замечаний</p><span>03</span><p><b>Наведите указатель</b><br/>на выделение, чтобы прочитать комментарий</p></div></section>
     <nav className="hourTabs" aria-label="Выбор часа">{(["3","6"] as Hour[]).map((h) => <button key={h} className={hour===h?"active":""} onClick={() => {setHour(h);setSelection(null)}}><small>ЧАС</small><strong>{h}</strong><span>{data[h].reduce((s,p)=>s+p.notes.length,0)} замечаний</span></button>)}</nav>
-    <section className="workspace"><div className="sectionTitle"><span>0{hour}</span><div><p>ПСАЛМЫ</p><h3>{hour}-й час</h3></div></div>
-    <nav className="psalmTabs" aria-label={`Псалмы ${hour}-го часа`}>{data[hour].map((psalm) => <button key={psalm.id} className={openPsalm[hour]===psalm.id?"active":""} onClick={()=>{setOpenPsalm(old=>({...old,[hour]:psalm.id}));setSelection(null)}}><span>Псалом</span><strong>{psalm.number}</strong><small>{psalm.notes.length ? `${psalm.notes.length} замеч.` : "Без замечаний"}</small></button>)}</nav>
+    <section className="commonErrors"><div><p className="kicker">ОБЩИЕ ЗАМЕЧАНИЯ</p><h3>Ошибки, повторяющиеся в разных текстах</h3><p>Запишите правило один раз и добавьте несколько примеров слов.</p></div><textarea value={commonErrors} onChange={e=>setCommonErrors(e.target.value)} placeholder={'Например: безударное «о» читается как «а». Примеры: ...'}/></section>
+    <section className="workspace"><div className="sectionTitle"><span>0{hour}</span><div><p>ТЕКСТЫ</p><h3>{hour}-й час</h3></div></div>
+    <nav className="psalmTabs" aria-label={`Тексты ${hour}-го часа`}>{data[hour].map((item) => <button key={item.id} className={openPsalm[hour]===item.id?"active":""} onClick={()=>{setOpenPsalm(old=>({...old,[hour]:item.id}));setSelection(null)}}><span>{item.kind==="prayer"?"Молитва":"Псалом"}</span><strong>{item.kind==="prayer"?item.title:item.number}</strong><small>{item.notes.length ? `${item.notes.length} замеч.` : "Без замечаний"}</small></button>)}</nav>
     <div className="psalms">{data[hour].filter(psalm=>psalm.id===openPsalm[hour]).map((psalm) => <article className="psalmCard" key={psalm.id}>
-      <div className="cardHead"><div><p>ПСАЛОМ</p><h4>{psalm.number}</h4></div><span>{psalm.notes.length?`${psalm.notes.length} замеч.`:"Без замечаний"}</span></div>
-      {editing===psalm.id ? <div className="editor"><textarea autoFocus value={draft} onChange={(e)=>setDraft(e.target.value)} placeholder="Вставьте сюда полный текст псалма…"/><div><button className="ghost" onClick={()=>setEditing(null)}>Отмена</button><button className="dark" onClick={()=>saveText(psalm)}>Сохранить текст</button></div><p>При изменении текста прежние отметки этого псалма будут удалены.</p></div> : psalm.text ? <><div className="psalmText" onMouseUp={(e)=>captureSelection(psalm,e.currentTarget)}>{renderText(psalm)}</div><div className="cardFoot"><button onClick={()=>{setEditing(psalm.id);setDraft(psalm.text)}}>Изменить текст</button><span>Выделите фразу, чтобы оставить замечание</span></div></> : <button className="empty" onClick={()=>{setEditing(psalm.id);setDraft("")}}><b>＋</b><span><strong>Вставить текст псалма</strong><small>Текст нужен для разметки ошибок</small></span></button>}
-      {psalm.notes.length>0 && <div className="notesList">{psalm.notes.map((n,i)=><div key={n.id}><b>{i+1}</b><p><strong>«{psalm.text.slice(n.start,n.end)}»</strong><br/>{n.text}</p><button aria-label="Удалить замечание" onClick={()=>updatePsalm(psalm.id,p=>({...p,notes:p.notes.filter(x=>x.id!==n.id)}))}>×</button></div>)}</div>}
+      <div className="cardHead"><div><p>{psalm.kind==="prayer"?"МОЛИТВА":"ПСАЛОМ"}</p><h4>{psalm.kind==="prayer"?psalm.title:psalm.number}</h4></div><span>{psalm.notes.length?`${psalm.notes.length} замеч.`:"Без замечаний"}</span></div>
+      {editing===psalm.id ? <div className="editor"><textarea autoFocus value={draft} onChange={(e)=>setDraft(e.target.value)} placeholder="Введите полный текст…"/><div><button className="ghost" onClick={()=>setEditing(null)}>Отмена</button><button className="dark" onClick={()=>saveText(psalm)}>Сохранить текст</button></div><p>При изменении текста прежние отметки этого текста будут удалены.</p></div> : <><div className="psalmText" onMouseUp={(e)=>captureSelection(psalm,e.currentTarget)}>{renderText(psalm)}</div><div className="cardFoot"><button onClick={()=>{setEditing(psalm.id);setDraft(psalm.text)}}>Изменить текст</button><span>Выделите фразу, чтобы оставить замечание</span></div></>}
+      {psalm.notes.length>0 && <div className="notesList">{psalm.notes.map((n,i)=><div key={n.id}><b>{i+1}</b><p><strong>«{psalm.text.slice(n.start,n.end)}»</strong><br/>{n.text}</p><button className="editNote" aria-label="Редактировать замечание" onClick={()=>{setEditingNote({psalmId:psalm.id,noteId:n.id});setComment(n.text)}}>Изменить</button><button aria-label="Удалить замечание" onClick={()=>updatePsalm(psalm.id,p=>({...p,notes:p.notes.filter(x=>x.id!==n.id)}))}>×</button></div>)}</div>}
     </article>)}</div></section>
-    {selection && <div className="modalShade" onMouseDown={cancelSelection}><section className="modal" onMouseDown={(e)=>e.stopPropagation()}><p>НОВОЕ ЗАМЕЧАНИЕ</p><h3>«{selection.quote}»</h3><label>В чём ошибка?<textarea autoFocus value={comment} onChange={(e)=>setComment(e.target.value)} onKeyDown={(e)=>{if(e.key==="Escape")cancelSelection();if(e.key==="Enter"&&(e.metaKey||e.ctrlKey))addNote()}} placeholder="Например: неверное ударение, пропущен звук…"/></label><div><button className="ghost" onClick={cancelSelection}>Отмена</button><button className="dark" onClick={addNote} disabled={!comment.trim()}>Добавить комментарий</button></div><small>Ctrl / ⌘ + Enter — сохранить</small></section></div>}
+    {(selection||editingNote) && <div className="modalShade" onMouseDown={()=>{cancelSelection();setEditingNote(null)}}><section className="modal" onMouseDown={(e)=>e.stopPropagation()}><p>{editingNote?"РЕДАКТИРОВАНИЕ ЗАМЕЧАНИЯ":"НОВОЕ ЗАМЕЧАНИЕ"}</p>{selection&&<h3>«{selection.quote}»</h3>}<label>В чём ошибка?<textarea autoFocus value={comment} onChange={(e)=>setComment(e.target.value)} onKeyDown={(e)=>{if(e.key==="Escape"){cancelSelection();setEditingNote(null)}if(e.key==="Enter"&&(e.metaKey||e.ctrlKey))(editingNote?saveEditedNote:addNote)()}} placeholder="Например: неверное ударение, пропущен звук…"/></label><div><button className="ghost" onClick={()=>{cancelSelection();setEditingNote(null)}}>Отмена</button><button className="dark" onClick={editingNote?saveEditedNote:addNote} disabled={!comment.trim()}>{editingNote?"Сохранить изменения":"Добавить комментарий"}</button></div><small>Ctrl / ⌘ + Enter — сохранить</small></section></div>}
     <footer>Данные хранятся в этом браузере. Для переноса на другое устройство скачайте копию.</footer>
   </main>;
 }
