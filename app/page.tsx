@@ -125,6 +125,7 @@ export default function Home() {
   const commonValueRef = useRef(DEFAULT_COMMON_ERRORS);
   const commentHistoryRef = useRef<string[]>([""]);
   const commentHistoryIndexRef = useRef(0);
+  const noteDraftOriginRef = useRef<{text:string;tags:string[]}|null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -152,7 +153,8 @@ export default function Home() {
     updatePsalm(psalm.id, (p) => ({ ...p, text: draft, notes: draft === p.text ? p.notes : [] }));
     setEditing(null);
   }
-  function captureSelection(psalm: Psalm, element: HTMLDivElement) {
+  function captureSelection(psalm: Psalm, element: HTMLDivElement, target:EventTarget|null) {
+    if(target instanceof Element&&target.closest(".annotated"))return;
     const selected = window.getSelection();
     if (!selected || selected.isCollapsed || !selected.rangeCount || !element.contains(selected.anchorNode) || !element.contains(selected.focusNode)) return;
     const range = selected.getRangeAt(0);
@@ -174,6 +176,13 @@ export default function Home() {
     setLastTag(null); setCustomTag("");
     window.getSelection()?.removeAllRanges();
   }
+  function openNoteEditor(psalm:Psalm,note:Note){
+    const quote=psalm.text.slice(note.start,note.end);noteDraftOriginRef.current={text:note.text,tags:[...(note.tags||[])]};
+    setSelection(null);setEditingNote({psalmId:psalm.id,noteId:note.id,quote});startComment(note.text);setActiveTags(note.tags||[]);setLastTag((note.tags||[]).at(-1)||null);setCustomTag("");
+  }
+  function closeNoteEditor(){
+    setEditingNote(null);setSelection(null);startComment("");setActiveTags([]);setLastTag(null);setCustomTag("");noteDraftOriginRef.current=null;window.getSelection()?.removeAllRanges();
+  }
   function addNote() {
     if (!selection || !comment.trim()) return;
     updatePsalm(selection.psalmId, (p) => ({ ...p, notes: [...p.notes.filter((n) => selection.end <= n.start || selection.start >= n.end), { id: crypto.randomUUID(), start: selection.start, end: selection.end, text: comment.trim(), quote: selection.quote, tags: activeTags }].sort((a,b) => a.start-b.start) }));
@@ -182,7 +191,7 @@ export default function Home() {
   function saveEditedNote() {
     if (!editingNote || !comment.trim()) return;
     updatePsalm(editingNote.psalmId, p => ({...p, notes:p.notes.map(n=>n.id===editingNote.noteId?{...n,text:comment.trim(),tags:activeTags}:n)}));
-    setEditingNote(null); startComment(""); setActiveTags([]);
+    closeNoteEditor();
   }
   function formatComment(mode: "stress" | "bold" | "missing" | "replace" | "extra") {
     const textarea = commentRef.current;
@@ -211,7 +220,7 @@ export default function Home() {
     const parts: React.ReactNode[] = []; let cursor = 0;
     psalm.notes.forEach((note) => {
       if (note.start > cursor) parts.push(psalm.text.slice(cursor, note.start));
-      parts.push(<mark key={note.id} className="annotated" tabIndex={0} onClick={(event)=>{event.stopPropagation();setEditingNote({psalmId:psalm.id,noteId:note.id,quote:psalm.text.slice(note.start,note.end)});startComment(note.text);setActiveTags(note.tags||[]);setLastTag((note.tags||[]).at(-1)||null)}}>{psalm.text.slice(note.start, note.end)}<span className="tooltip" role="tooltip"><span className="tagRow">{(note.tags||[]).map(tag=><span className={`tag tag-${tag}`} title={tagMeta(tag).tip} key={tag}>{tagMeta(tag).label}</span>)}</span>{renderFormattedComment(note.text)}</span></mark>);
+      parts.push(<mark key={note.id} className="annotated" tabIndex={0} onMouseUp={event=>event.stopPropagation()} onClick={(event)=>{event.stopPropagation();openNoteEditor(psalm,note)}}>{psalm.text.slice(note.start, note.end)}<span className="tooltip" role="tooltip"><span className="tagRow">{(note.tags||[]).map(tag=><span className={`tag tag-${tag}`} title={tagMeta(tag).tip} key={tag}>{tagMeta(tag).label}</span>)}</span>{renderFormattedComment(note.text)}</span></mark>);
       cursor = note.end;
     });
     parts.push(psalm.text.slice(cursor)); return parts;
@@ -253,7 +262,6 @@ export default function Home() {
   }
   function addTagLine(tag:string) {
     const clean=tag.trim();if(!clean)return;
-    if(activeTags.includes(clean)){setLastTag(clean);return}
     setActiveTags(old=>old.includes(clean)?old:[...old,clean]);setLastTag(clean);
     changeComment(`${comment.trimEnd()}${comment.trim()?"\n":""}${templateFor(clean)}`);
     setCustomTag("");requestAnimationFrame(()=>commentRef.current?.focus());
@@ -314,10 +322,10 @@ export default function Home() {
     <nav className="psalmTabs" aria-label={`Тексты ${hour}-го часа`}>{data[hour].map((item) => <button key={item.id} className={openPsalm[hour]===item.id?"active":""} onClick={()=>{setOpenPsalm(old=>({...old,[hour]:item.id}));setSelection(null)}}><span>{item.kind==="prayer"?"Молитва":"Псалом"}</span><strong>{item.kind==="prayer"?item.title:item.number}</strong><small>{item.notes.length ? `${item.notes.length} замеч.` : "Без замечаний"}</small></button>)}</nav>
     <div className="psalms">{data[hour].filter(psalm=>psalm.id===openPsalm[hour]).map((psalm) => <article className="psalmCard" key={psalm.id}>
       <div className="cardHead"><div><p>{psalm.kind==="prayer"?"МОЛИТВА":"ПСАЛОМ"}</p><h4>{psalm.kind==="prayer"?psalm.title:psalm.number}</h4></div><span>{psalm.notes.length?`${psalm.notes.length} замеч.`:"Без замечаний"}</span></div>
-      {editing===psalm.id ? <div className="editor"><textarea autoFocus value={draft} onChange={(e)=>setDraft(e.target.value)} placeholder="Введите полный текст…"/><div><button className="ghost" onClick={()=>setEditing(null)}>Отмена</button><button className="dark" onClick={()=>saveText(psalm)}>Сохранить текст</button></div><p>При изменении текста прежние отметки этого текста будут удалены.</p></div> : <><div className="psalmText" onMouseUp={(e)=>captureSelection(psalm,e.currentTarget)}>{renderText(psalm)}</div><div className="cardFoot"><button onClick={()=>{setEditing(psalm.id);setDraft(psalm.text)}}>Изменить текст</button><span>Выделите фразу, чтобы оставить замечание</span></div></>}
-      {psalm.notes.length>0 && <div className="notesList">{psalm.notes.map((n,i)=><div key={n.id}><b>{i+1}</b><p><strong>«{psalm.text.slice(n.start,n.end)}»</strong><span className="tagRow">{(n.tags||[]).map(tag=><span className={`tag tag-${tag}`} title={tagMeta(tag).tip} key={tag}>{tagMeta(tag).label}</span>)}</span><br/>{renderFormattedComment(n.text)}</p><button className="editNote" aria-label="Редактировать замечание" onClick={()=>{setEditingNote({psalmId:psalm.id,noteId:n.id,quote:psalm.text.slice(n.start,n.end)});startComment(n.text);setActiveTags(n.tags||[]);setLastTag((n.tags||[]).at(-1)||null)}}>Изменить</button><button aria-label="Удалить замечание" onClick={()=>updatePsalm(psalm.id,p=>({...p,notes:p.notes.filter(x=>x.id!==n.id)}))}>×</button></div>)}</div>}
+      {editing===psalm.id ? <div className="editor"><textarea autoFocus value={draft} onChange={(e)=>setDraft(e.target.value)} placeholder="Введите полный текст…"/><div><button className="ghost" onClick={()=>setEditing(null)}>Отмена</button><button className="dark" onClick={()=>saveText(psalm)}>Сохранить текст</button></div><p>При изменении текста прежние отметки этого текста будут удалены.</p></div> : <><div className="psalmText" onMouseUp={(e)=>captureSelection(psalm,e.currentTarget,e.target)}>{renderText(psalm)}</div><div className="cardFoot"><button onClick={()=>{setEditing(psalm.id);setDraft(psalm.text)}}>Изменить текст</button><span>Выделите фразу, чтобы оставить замечание</span></div></>}
+      {psalm.notes.length>0 && <div className="notesList">{psalm.notes.map((n,i)=><div key={n.id}><b>{i+1}</b><p><strong>«{psalm.text.slice(n.start,n.end)}»</strong><span className="tagRow">{(n.tags||[]).map(tag=><span className={`tag tag-${tag}`} title={tagMeta(tag).tip} key={tag}>{tagMeta(tag).label}</span>)}</span><br/>{renderFormattedComment(n.text)}</p><button className="editNote" aria-label="Редактировать замечание" onClick={()=>openNoteEditor(psalm,n)}>Изменить</button><button aria-label="Удалить замечание" onClick={()=>updatePsalm(psalm.id,p=>({...p,notes:p.notes.filter(x=>x.id!==n.id)}))}>×</button></div>)}</div>}
     </article>)}</div></section>
-    {(selection||editingNote) && <div className="modalShade" onMouseDown={()=>{cancelSelection();setEditingNote(null)}}>
+    {(selection||editingNote) && <div className="modalShade" onMouseDown={editingNote?closeNoteEditor:cancelSelection}>
       <section className="modal" onMouseDown={(e)=>e.stopPropagation()}>
         <p>{editingNote?"РЕДАКТИРОВАНИЕ ЗАМЕЧАНИЯ":"НОВОЕ ЗАМЕЧАНИЕ"}</p>
         <h3>«{selection?.quote || editingNote?.quote}»</h3>
@@ -327,9 +335,9 @@ export default function Home() {
         <div className="customTag"><input list="known-error-tags" value={customTag} onChange={e=>setCustomTag(e.target.value)} onKeyDown={e=>{if(e.key==="Enter"){e.preventDefault();addTagLine(customTag)}}} placeholder="Свой тип ошибки…"/><datalist id="known-error-tags">{knownCustomTags.map(tag=><option value={tag} key={tag}/>)}</datalist><button type="button" onClick={()=>addTagLine(customTag)} disabled={!customTag.trim()}>Добавить</button></div>
         <div className="formatBar" aria-label="Оформление замечания"><button type="button" onClick={()=>formatComment("stress")}>◌́ Ударение</button><button type="button" onClick={()=>formatComment("bold")}><b>Жирный</b></button><button type="button" className="missingTool" onClick={()=>formatComment("missing")}>＋ Пропущено</button><button type="button" className="replaceTool" onClick={()=>formatComment("replace")}>↔ Замена</button><button type="button" className="extraTool" onClick={()=>formatComment("extra")}><s>Лишнее</s></button></div>
         <p className="formatHint">{lastTag?<>Строка для бейджа «{tagMeta(lastTag).label}»: {templateFor(lastTag)}</>:"Нажмите бейдж — соответствующая строка добавится в комментарий. Следующий бейдж добавит ещё одну строку."}</p>
-        <textarea ref={commentRef} autoFocus value={comment} onChange={(e)=>changeComment(e.target.value)} onKeyDown={(e)=>{if((e.ctrlKey||e.metaKey)&&e.code==="KeyZ"){e.preventDefault();commentUndo(e.shiftKey?1:-1);return}if(e.key==="Escape"){cancelSelection();setEditingNote(null)}if(e.key==="Enter"&&(e.metaKey||e.ctrlKey))(editingNote?saveEditedNote:addNote)()}} placeholder="Краткое замечание…"/>
+        <textarea ref={commentRef} autoFocus value={comment} onChange={(e)=>changeComment(e.target.value)} onKeyDown={(e)=>{if((e.ctrlKey||e.metaKey)&&e.code==="KeyZ"){e.preventDefault();commentUndo(e.shiftKey?1:-1);return}if(e.key==="Escape"){editingNote?closeNoteEditor():cancelSelection();return}if(e.key==="Enter"&&(e.metaKey||e.ctrlKey))(editingNote?saveEditedNote:addNote)()}} placeholder="Краткое замечание…"/>
         {comment.trim() && <div className="commentPreview"><small>ТАК УВИДИТ ПОЛУЧАТЕЛЬ</small><p>{renderFormattedComment(comment)}</p></div>}
-        <div><button className="ghost" onClick={()=>{cancelSelection();setEditingNote(null)}}>Отмена</button><button className="dark" onClick={editingNote?saveEditedNote:addNote} disabled={!comment.trim()}>{editingNote?"Сохранить изменения":"Добавить комментарий"}</button></div>
+        <div><button className="ghost" onClick={editingNote?closeNoteEditor:cancelSelection}>Отмена</button><button className="dark" onClick={editingNote?saveEditedNote:addNote} disabled={!comment.trim()}>{editingNote?"Сохранить изменения":"Добавить комментарий"}</button></div>
         <small>Выделите часть комментария и нажмите нужную кнопку · Ctrl / ⌘ + Enter — сохранить</small>
       </section>
     </div>}
