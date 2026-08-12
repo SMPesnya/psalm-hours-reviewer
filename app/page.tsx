@@ -213,15 +213,20 @@ export default function Home() {
     requestAnimationFrame(()=>{textarea.focus();textarea.setSelectionRange(start+insertion.length,start+insertion.length)});
   }
   function renderFormattedComment(value: string) {
-    return value.split(/(\*\*.*?\*\*|~~.*?~~|\[\+.*?\+\]|\[\+[^\]]+\]|\[[^\]]+\+\]|\[[^\]]*?→[^\]]*?\])/gs).map((part,index)=>{
-      if(part.startsWith("**")&&part.endsWith("**")) return <strong key={index}>{part.slice(2,-2)}</strong>;
-      if(part.startsWith("~~")&&part.endsWith("~~")) return <del key={index}>{part.slice(2,-2)}</del>;
-      if(part.startsWith("[+")&&part.endsWith("+]")) return <span className="missingMark" key={index}>＋ {part.slice(2,-2)} ＋</span>;
-      if(part.startsWith("[+")&&part.endsWith("]")) return <span className="missingMark" key={index}>＋ {part.slice(2,-1)}</span>;
-      if(part.startsWith("[")&&part.endsWith("+]")) return <span className="missingMark" key={index}>{part.slice(1,-2)} ＋</span>;
-      if(part.startsWith("[")&&part.endsWith("]")&&part.includes("→")) return <span className="replaceMark" key={index}>{part.slice(1,-1)}</span>;
-      return <span key={index}>{part}</span>;
-    });
+    const parse=(source:string,path="r"):React.ReactNode[]=>{
+      const output:React.ReactNode[]=[];let cursor=0,index=0;
+      const plain=(end:number)=>{if(end>cursor)output.push(<span key={`${path}-t${index++}`}>{source.slice(cursor,end)}</span>)};
+      while(cursor<source.length){
+        const candidates=[source.indexOf("**",cursor),source.indexOf("~~",cursor),source.indexOf("[",cursor)].filter(pos=>pos>=0);
+        if(!candidates.length){plain(source.length);break}const start=Math.min(...candidates);plain(start);
+        if(source.startsWith("**",start)){const end=source.indexOf("**",start+2);if(end>=0){output.push(<strong key={`${path}-b${index++}`}>{parse(source.slice(start+2,end),`${path}b${index}`)}</strong>);cursor=end+2;continue}}
+        if(source.startsWith("~~",start)){const end=source.indexOf("~~",start+2);if(end>=0){output.push(<del key={`${path}-d${index++}`}>{parse(source.slice(start+2,end),`${path}d${index}`)}</del>);cursor=end+2;continue}}
+        if(source[start]==="["){const end=source.indexOf("]",start+1);if(end>=0){const raw=source.slice(start+1,end);let body=raw,left="",right="",kind="";if(raw.startsWith("+")||raw.endsWith("+")){left=raw.startsWith("+")?"＋ ":"";right=raw.endsWith("+")?" ＋":"";body=raw.replace(/^\+|\+$/g,"");kind="missingMark"}else if(raw.includes("→"))kind="replaceMark";if(kind){output.push(<span className={kind} key={`${path}-m${index++}`}>{left}{parse(body,`${path}m${index}`)}{right}</span>);cursor=end+1;continue}}}
+        output.push(<span key={`${path}-x${index++}`}>{source[start]}</span>);cursor=start+1;
+      }
+      return output;
+    };
+    return parse(value);
   }
   function renderText(psalm: Psalm) {
     const parts: React.ReactNode[] = []; let cursor = 0;
@@ -280,7 +285,15 @@ export default function Home() {
   function exportStandaloneHtml() {
     const created = new Intl.DateTimeFormat("ru-RU", { day: "2-digit", month: "long", year: "numeric" }).format(new Date());
     const escapeHtml = (value: string) => value.replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char] || char);
-    const formattedComment = (value:string) => escapeHtml(value).replace(/\*\*(.*?)\*\*/gs,"<strong>$1</strong>").replace(/~~(.*?)~~/gs,'<del style="color:#9b3f31;font-weight:700">$1</del>').replace(/\[\+(.*?)\+\]/gs,'<span style="display:inline-block;margin:2px 1px;padding:2px 7px;border-radius:999px;background:#e5f2ea;color:#246b48;font-weight:700">＋ $1 ＋</span>').replace(/\[\+([^\]]+)\]/gs,'<span style="display:inline-block;margin:2px 1px;padding:2px 7px;border-radius:999px;background:#e5f2ea;color:#246b48;font-weight:700">＋ $1</span>').replace(/\[([^\]]+)\+\]/gs,'<span style="display:inline-block;margin:2px 1px;padding:2px 7px;border-radius:999px;background:#e5f2ea;color:#246b48;font-weight:700">$1 ＋</span>').replace(/\[([^\]]*?→[^\]]*?)\]/gs,'<span style="display:inline-block;margin:2px 1px;padding:2px 7px;border-radius:999px;background:#e5eef5;color:#245e82;font-weight:700">$1</span>');
+    const formattedComment = (value:string):string => {
+      let html="",cursor=0;
+      while(cursor<value.length){const candidates=[value.indexOf("**",cursor),value.indexOf("~~",cursor),value.indexOf("[",cursor)].filter(pos=>pos>=0);if(!candidates.length)return html+escapeHtml(value.slice(cursor));const start=Math.min(...candidates);html+=escapeHtml(value.slice(cursor,start));
+        if(value.startsWith("**",start)){const end=value.indexOf("**",start+2);if(end>=0){html+=`<strong>${formattedComment(value.slice(start+2,end))}</strong>`;cursor=end+2;continue}}
+        if(value.startsWith("~~",start)){const end=value.indexOf("~~",start+2);if(end>=0){html+=`<del style="color:#9b3f31;font-weight:800">${formattedComment(value.slice(start+2,end))}</del>`;cursor=end+2;continue}}
+        if(value[start]==="["){const end=value.indexOf("]",start+1);if(end>=0){const raw=value.slice(start+1,end),missing=raw.startsWith("+")||raw.endsWith("+"),replacement=raw.includes("→");if(missing||replacement){const body=missing?raw.replace(/^\+|\+$/g,""):raw,left=raw.startsWith("+")?"＋ ":"",right=raw.endsWith("+")?" ＋":"",style=missing?"background:#e5f2ea;color:#246b48":"background:#e5eef5;color:#245e82";html+=`<span style="display:inline-block;margin:2px 1px;padding:2px 7px;border-radius:999px;${style};font-weight:700">${left}${formattedComment(body)}${right}</span>`;cursor=end+1;continue}}}
+        html+=escapeHtml(value[start]);cursor=start+1;
+      }return html;
+    };
     const tagBadgesHtml = (tags:string[]|undefined) => tags?.length ? `<span class="badges">${tags.map(tag=>`<span title="${escapeHtml(tagMeta(tag).tip)}">${escapeHtml(tagMeta(tag).label)}</span>`).join("")}</span>` : "";
     const commonRulesHtml = commonValueRef.current.trim() ? `<section style="margin-top:28px"><p class="eyebrow">ОБЩИЕ ЗАМЕЧАНИЯ</p><h2 style="margin:5px 0 16px;font:28px Georgia,serif">Общие замечания к чтению</h2><div style="padding:15px 20px;border:1px solid var(--line);background:#faf8f2;line-height:1.7">${commonValueRef.current}</div></section>` : "";
     const countForHour = (h: Hour) => data[h].reduce((sum, psalm) => sum + psalm.notes.length, 0);
