@@ -181,6 +181,11 @@ export default function Home() {
   useEffect(() => { if (ready) localStorage.setItem("psalm-review-v1", JSON.stringify({data,serviceTitles})); }, [data,serviceTitles,ready]);
   useEffect(() => { if (ready) localStorage.setItem("psalm-common-errors-v1", commonErrors); }, [commonErrors, ready]);
   useEffect(() => { if(ready&&commonRef.current) commonRef.current.innerHTML=commonValueRef.current; }, [ready]);
+  useEffect(()=>{
+    if(!ready)return;const holder=document.createElement("div");holder.innerHTML=commonValueRef.current;let changed=false;
+    holder.querySelectorAll("p").forEach(row=>{if(/^Произношение:\s*\p{L}\s*→\s*\p{L}$/u.test(row.textContent?.trim()||"")){row.remove();changed=true}});
+    if(changed){commonValueRef.current=holder.innerHTML;setCommonErrors(holder.innerHTML);if(commonRef.current)commonRef.current.innerHTML=holder.innerHTML}
+  },[ready]);
 
   const serviceIds=useMemo(()=>[...HOURS,...Object.keys(data).filter(h=>!HOURS.includes(h))],[data]);
   const hourTitle=(key:string)=>serviceTitles[key]||defaultHourTitle(key);
