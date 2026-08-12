@@ -126,8 +126,9 @@ export default function Home() {
   const commonHistoryRef = useRef<string[]>([DEFAULT_COMMON_ERRORS]);
   const commonHistoryIndexRef = useRef(0);
   const commonValueRef = useRef(DEFAULT_COMMON_ERRORS);
-  const commentHistoryRef = useRef<string[]>([""]);
+  const commentHistoryRef = useRef<{value:string;start:number;end:number}[]>([{value:"",start:0,end:0}]);
   const commentHistoryIndexRef = useRef(0);
+  const commonCaretHistoryRef = useRef<number[]>([0]);
   const noteDraftOriginRef = useRef<{text:string;tags:string[]}|null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
@@ -142,14 +143,14 @@ export default function Home() {
   const noteCount = useMemo(() => [...data["3"], ...data["6"]].reduce((sum, p) => sum + p.notes.length, 0), [data]);
   const knownCustomTags = useMemo(() => Array.from(new Set([...data["3"],...data["6"]].flatMap(p=>p.notes.flatMap(n=>n.tags||[])).filter(tag=>!TAGS[tag]))).sort(),[data]);
   const updatePsalm = (id: string, fn: (p: Psalm) => Psalm) => setData((old) => ({ ...old, [hour]: old[hour].map((p) => p.id === id ? fn(p) : p) }));
-  function startComment(value:string){setComment(value);commentHistoryRef.current=[value];commentHistoryIndexRef.current=0}
-  function changeComment(value:string){
+  function startComment(value:string){setComment(value);commentHistoryRef.current=[{value,start:value.length,end:value.length}];commentHistoryIndexRef.current=0}
+  function changeComment(value:string,start=commentRef.current?.selectionStart??value.length,end=commentRef.current?.selectionEnd??start){
     setComment(value);const history=commentHistoryRef.current,index=commentHistoryIndexRef.current;
-    if(history[index]===value)return;commentHistoryRef.current=[...history.slice(0,index+1),value].slice(-150);commentHistoryIndexRef.current=commentHistoryRef.current.length-1;
+    if(history[index]?.value===value){history[index]={value,start,end};return}commentHistoryRef.current=[...history.slice(0,index+1),{value,start,end}].slice(-150);commentHistoryIndexRef.current=commentHistoryRef.current.length-1;
   }
   function commentUndo(direction:-1|1){
     const next=Math.max(0,Math.min(commentHistoryRef.current.length-1,commentHistoryIndexRef.current+direction));if(next===commentHistoryIndexRef.current)return;
-    commentHistoryIndexRef.current=next;setComment(commentHistoryRef.current[next]);requestAnimationFrame(()=>commentRef.current?.focus());
+    commentHistoryIndexRef.current=next;const entry=commentHistoryRef.current[next];setComment(entry.value);requestAnimationFrame(()=>{commentRef.current?.focus();commentRef.current?.setSelectionRange(entry.start,entry.end)});
   }
 
   function saveText(psalm: Psalm) {
@@ -207,9 +208,9 @@ export default function Home() {
     if (mode === "missingLeft") insertion = `[+${selected || "пропущено"}]`;
     if (mode === "missingBoth") insertion = `[+${selected || "пропущено"}+]`;
     if (mode === "missingRight") insertion = `[${selected || "пропущено"}+]`;
-    if (mode === "replace") insertion = `[${selected || "прочитано"} → правильно]`;
+    if (mode === "replace") insertion = `[[${selected || "прочитано"} → правильно]]`;
     if (mode === "extra") insertion = `~~${selected || "лишнее"}~~`;
-    changeComment(comment.slice(0,start)+insertion+comment.slice(end));
+    changeComment(comment.slice(0,start)+insertion+comment.slice(end),start+insertion.length,start+insertion.length);
     requestAnimationFrame(()=>{textarea.focus();textarea.setSelectionRange(start+insertion.length,start+insertion.length)});
   }
   function renderFormattedComment(value: string) {
@@ -221,6 +222,7 @@ export default function Home() {
         if(!candidates.length){plain(source.length);break}const start=Math.min(...candidates);plain(start);
         if(source.startsWith("**",start)){const end=source.indexOf("**",start+2);if(end>=0){output.push(<strong key={`${path}-b${index++}`}>{parse(source.slice(start+2,end),`${path}b${index}`)}</strong>);cursor=end+2;continue}}
         if(source.startsWith("~~",start)){const end=source.indexOf("~~",start+2);if(end>=0){output.push(<del className="diagonalStrike" key={`${path}-d${index++}`}>{parse(source.slice(start+2,end),`${path}d${index}`)}</del>);cursor=end+2;continue}}
+        if(source.startsWith("[[",start)){const end=source.indexOf("]]",start+2);if(end>=0){output.push(<span className="replaceMark" key={`${path}-m${index++}`}>{parse(source.slice(start+2,end),`${path}m${index}`)}</span>);cursor=end+2;continue}}
         if(source[start]==="["){const end=source.indexOf("]",start+1);if(end>=0){const raw=source.slice(start+1,end);let body=raw,left="",right="",kind="";if(raw.startsWith("+")||raw.endsWith("+")){left=raw.startsWith("+")?"＋ ":"";right=raw.endsWith("+")?" ＋":"";body=raw.replace(/^\+|\+$/g,"");kind="missingMark"}else if(raw.includes("→"))kind="replaceMark";if(kind){output.push(<span className={kind} key={`${path}-m${index++}`}>{left}{parse(body,`${path}m${index}`)}{right}</span>);cursor=end+1;continue}}}
         output.push(<span key={`${path}-x${index++}`}>{source[start]}</span>);cursor=start+1;
       }
@@ -256,13 +258,23 @@ export default function Home() {
     const history=commonHistoryRef.current,index=commonHistoryIndexRef.current;
     if(history[index]===html)return;
     commonHistoryRef.current=[...history.slice(0,index+1),html].slice(-100);
+    commonCaretHistoryRef.current=[...commonCaretHistoryRef.current.slice(0,index+1),getCommonCaretOffset()].slice(-100);
     commonHistoryIndexRef.current=commonHistoryRef.current.length-1;
   }
   function commonUndo(direction:-1|1){
     const next=Math.max(0,Math.min(commonHistoryRef.current.length-1,commonHistoryIndexRef.current+direction));
     if(next===commonHistoryIndexRef.current)return;
     commonHistoryIndexRef.current=next; const html=commonHistoryRef.current[next];
-    commonValueRef.current=html;if(commonRef.current)commonRef.current.innerHTML=html;if(ready)localStorage.setItem("psalm-common-errors-v1",html);
+    commonValueRef.current=html;if(commonRef.current){commonRef.current.innerHTML=html;restoreCommonCaret(commonCaretHistoryRef.current[next]??0)}if(ready)localStorage.setItem("psalm-common-errors-v1",html);
+  }
+  function getCommonCaretOffset(){
+    const editor=commonRef.current,selection=window.getSelection();if(!editor||!selection?.rangeCount||!editor.contains(selection.anchorNode))return 0;
+    const range=document.createRange();range.selectNodeContents(editor);range.setEnd(selection.anchorNode!,selection.anchorOffset);return range.toString().length;
+  }
+  function restoreCommonCaret(offset:number){
+    const editor=commonRef.current;if(!editor)return;editor.focus();const walker=document.createTreeWalker(editor,NodeFilter.SHOW_TEXT);let remaining=offset,node:Node|null;
+    while((node=walker.nextNode())){const length=node.textContent?.length||0;if(remaining<=length){const range=document.createRange();range.setStart(node,remaining);range.collapse(true);const selection=window.getSelection();selection?.removeAllRanges();selection?.addRange(range);commonRangeRef.current=range.cloneRange();return}remaining-=length}
+    const range=document.createRange();range.selectNodeContents(editor);range.collapse(false);const selection=window.getSelection();selection?.removeAllRanges();selection?.addRange(range);commonRangeRef.current=range.cloneRange();
   }
   function saveCommonRange(){
     const selection=window.getSelection();
@@ -290,6 +302,7 @@ export default function Home() {
       while(cursor<value.length){const candidates=[value.indexOf("**",cursor),value.indexOf("~~",cursor),value.indexOf("[",cursor)].filter(pos=>pos>=0);if(!candidates.length)return html+escapeHtml(value.slice(cursor));const start=Math.min(...candidates);html+=escapeHtml(value.slice(cursor,start));
         if(value.startsWith("**",start)){const end=value.indexOf("**",start+2);if(end>=0){html+=`<strong>${formattedComment(value.slice(start+2,end))}</strong>`;cursor=end+2;continue}}
         if(value.startsWith("~~",start)){const end=value.indexOf("~~",start+2);if(end>=0){html+=`<del class="diagonalStrike">${formattedComment(value.slice(start+2,end))}</del>`;cursor=end+2;continue}}
+        if(value.startsWith("[[",start)){const end=value.indexOf("]]",start+2);if(end>=0){html+=`<span style="display:inline-block;margin:2px 1px;padding:2px 7px;border-radius:999px;background:#e5eef5;color:#245e82;font-weight:700">${formattedComment(value.slice(start+2,end))}</span>`;cursor=end+2;continue}}
         if(value[start]==="["){const end=value.indexOf("]",start+1);if(end>=0){const raw=value.slice(start+1,end),missing=raw.startsWith("+")||raw.endsWith("+"),replacement=raw.includes("→");if(missing||replacement){const body=missing?raw.replace(/^\+|\+$/g,""):raw,left=raw.startsWith("+")?"＋ ":"",right=raw.endsWith("+")?" ＋":"",style=missing?"background:#e5f2ea;color:#246b48":"background:#e5eef5;color:#245e82";html+=`<span style="display:inline-block;margin:2px 1px;padding:2px 7px;border-radius:999px;${style};font-weight:700">${left}${formattedComment(body)}${right}</span>`;cursor=end+1;continue}}}
         html+=escapeHtml(value[start]);cursor=start+1;
       }return html;
@@ -358,7 +371,7 @@ export default function Home() {
         <div className="customTag"><input list="known-error-tags" value={customTag} onChange={e=>setCustomTag(e.target.value)} onKeyDown={e=>{if(e.key==="Enter"){e.preventDefault();addTagLine(customTag)}}} placeholder="Свой тип ошибки…"/><datalist id="known-error-tags">{knownCustomTags.map(tag=><option value={tag} key={tag}/>)}</datalist><button type="button" onClick={()=>addTagLine(customTag)} disabled={!customTag.trim()}>Добавить</button></div>
         <div className="formatBar" aria-label="Оформление замечания"><button type="button" onClick={()=>formatComment("stress")}>◌́ Ударение</button><button type="button" onClick={()=>formatComment("bold")}><b>Жирный</b></button><span className="missingGroup" aria-label="Положение пропуска"><button type="button" className="missingTool" title="Вставить перед выделенным" onClick={()=>formatComment("missingLeft")}>＋ буква</button><button type="button" className="missingTool" title="Вставить между частями слова" onClick={()=>formatComment("missingBoth")}>＋ буква ＋</button><button type="button" className="missingTool" title="Вставить после выделенного" onClick={()=>formatComment("missingRight")}>буква ＋</button></span><button type="button" className="replaceTool" onClick={()=>formatComment("replace")}>↔ Замена</button><button type="button" className="extraTool" onClick={()=>formatComment("extra")}><s>Лишнее</s></button></div>
         <p className="formatHint">{lastTag?<>Строка для бейджа «{tagMeta(lastTag).label}»: {templateFor(lastTag)}</>:"Нажмите бейдж — соответствующая строка добавится в комментарий. Следующий бейдж добавит ещё одну строку."}</p>
-        <textarea ref={commentRef} autoFocus value={comment} onChange={(e)=>changeComment(e.target.value)} onKeyDown={(e)=>{if((e.ctrlKey||e.metaKey)&&e.code==="KeyZ"){e.preventDefault();commentUndo(e.shiftKey?1:-1);return}if(e.key==="Escape"){editingNote?closeNoteEditor():cancelSelection();return}if(e.key==="Enter"&&(e.metaKey||e.ctrlKey))(editingNote?saveEditedNote:addNote)()}} placeholder="Краткое замечание…"/>
+        <textarea ref={commentRef} autoFocus value={comment} onChange={(e)=>changeComment(e.target.value,e.target.selectionStart,e.target.selectionEnd)} onKeyDown={(e)=>{if((e.ctrlKey||e.metaKey)&&e.code==="KeyZ"){e.preventDefault();commentUndo(e.shiftKey?1:-1);return}if(e.key==="Escape"){editingNote?closeNoteEditor():cancelSelection();return}if(e.key==="Enter"&&(e.metaKey||e.ctrlKey))(editingNote?saveEditedNote:addNote)()}} placeholder="Краткое замечание…"/>
         {comment.trim() && <div className="commentPreview"><small>ТАК УВИДИТ ПОЛУЧАТЕЛЬ</small><p>{renderFormattedComment(comment)}</p></div>}
         <div><button className="ghost" onClick={editingNote?closeNoteEditor:cancelSelection}>Отмена</button><button className="dark" onClick={editingNote?saveEditedNote:addNote} disabled={!comment.trim()}>{editingNote?"Сохранить изменения":"Добавить комментарий"}</button></div>
         <small>Выделите часть комментария и нажмите нужную кнопку · Ctrl / ⌘ + Enter — сохранить</small>
