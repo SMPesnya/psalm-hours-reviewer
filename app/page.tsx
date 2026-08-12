@@ -105,10 +105,13 @@ export default function Home() {
   const [commonErrors, setCommonErrors] = useState(DEFAULT_COMMON_ERRORS);
   const commentRef = useRef<HTMLTextAreaElement>(null);
   const commonRef = useRef<HTMLDivElement>(null);
+  const commonRangeRef = useRef<Range | null>(null);
+  const commonHistoryRef = useRef<string[]>([DEFAULT_COMMON_ERRORS]);
+  const commonHistoryIndexRef = useRef(0);
   const fileRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    try { const saved = localStorage.getItem("psalm-review-v1"); if (saved) setData(safeStore(JSON.parse(saved))); const common=localStorage.getItem("psalm-common-errors-v1"); if(common!==null)setCommonErrors(common); } catch {}
+    try { const saved = localStorage.getItem("psalm-review-v1"); if (saved) setData(safeStore(JSON.parse(saved))); const common=localStorage.getItem("psalm-common-errors-v1"); if(common!==null){setCommonErrors(common);commonHistoryRef.current=[common];commonHistoryIndexRef.current=0} } catch {}
     setReady(true);
   }, []);
   useEffect(() => { if (ready) localStorage.setItem("psalm-review-v1", JSON.stringify(data)); }, [data, ready]);
@@ -185,12 +188,28 @@ export default function Home() {
     parts.push(psalm.text.slice(cursor)); return parts;
   }
   function commonCommand(command:string, value?:string) {
-    commonRef.current?.focus(); document.execCommand(command, false, value);
-    if(commonRef.current) setCommonErrors(commonRef.current.innerHTML);
+    const editor=commonRef.current; if(!editor)return;
+    editor.focus();
+    if(commonRangeRef.current){const selection=window.getSelection();selection?.removeAllRanges();selection?.addRange(commonRangeRef.current)}
+    document.execCommand(command, false, value);
+    rememberCommon(editor.innerHTML);
   }
-  function insertCommonSnippet(kind:"stress"|"omission"|"replacement") {
-    const html = kind==="stress" ? "<strong>Неправильное ударение:</strong> вы прочитали «…», а нужно «…»." : kind==="omission" ? "<strong>Пропуск:</strong> не пропускать «…»." : "<strong>Замена:</strong> читать «…», а не «…».";
-    commonCommand("insertHTML", html);
+  function rememberCommon(html:string){
+    setCommonErrors(html);
+    const history=commonHistoryRef.current,index=commonHistoryIndexRef.current;
+    if(history[index]===html)return;
+    commonHistoryRef.current=[...history.slice(0,index+1),html].slice(-100);
+    commonHistoryIndexRef.current=commonHistoryRef.current.length-1;
+  }
+  function commonUndo(direction:-1|1){
+    const next=Math.max(0,Math.min(commonHistoryRef.current.length-1,commonHistoryIndexRef.current+direction));
+    if(next===commonHistoryIndexRef.current)return;
+    commonHistoryIndexRef.current=next; const html=commonHistoryRef.current[next];
+    if(commonRef.current)commonRef.current.innerHTML=html; setCommonErrors(html);
+  }
+  function saveCommonRange(){
+    const selection=window.getSelection();
+    if(selection?.rangeCount&&commonRef.current?.contains(selection.anchorNode))commonRangeRef.current=selection.getRangeAt(0).cloneRange();
   }
   function applyTemplate(tag:ErrorTag) {
     setActiveTags(tag==="mixed"?["mixed"]:[tag]);
@@ -247,7 +266,7 @@ export default function Home() {
     <header className="topbar"><div><p className="eyebrow">ТЕКСТЫ ЧАСОВ</p><h1>3-й и 6-й час</h1></div><div className="actions"><span className="saved"><i/> Сохранено · {noteCount} замечаний</span><button className="ghost" onClick={() => fileRef.current?.click()}>Импорт</button><button className="ghost" onClick={exportData}>Резервная копия</button><button className="dark" onClick={exportStandaloneHtml}>Скачать заполненный HTML</button><input ref={fileRef} hidden type="file" accept="application/json" onChange={(e) => importData(e.target.files?.[0])}/></div></header>
     <section className="hero"><div><p className="kicker">Рабочая тетрадь</p><h2>Тексты 3-го<br/>и <em>6-го часа</em></h2><p className="lead">Псалмы, молитвы и комментарии к отдельным фрагментам чтения.</p></div><div className="steps"><span>01</span><p><b>Выберите час</b><br/>и откройте нужный текст</p><span>02</span><p><b>Найдите выделенный фрагмент</b><br/>в тексте или в списке замечаний</p><span>03</span><p><b>Наведите указатель</b><br/>на выделение, чтобы прочитать комментарий</p></div></section>
     <nav className="hourTabs" aria-label="Выбор часа">{(["3","6"] as Hour[]).map((h) => <button key={h} className={hour===h?"active":""} onClick={() => {setHour(h);setSelection(null)}}><small>ЧАС</small><strong>{h}</strong><span>{data[h].reduce((s,p)=>s+p.notes.length,0)} замечаний</span></button>)}</nav>
-    <section className="commonErrors"><div><p className="kicker">ОБЩИЕ ЗАМЕЧАНИЯ</p><h3>Общие замечания к чтению</h3><p>То, что относится сразу ко всему чтению. Получатель увидит текст именно в таком виде.</p></div><div className="richWrap"><div className="richToolbar" aria-label="Оформление общих замечаний">{[["bold","B","Жирный"],["italic","I","Курсив"],["underline","U","Подчёркивание"],["strikeThrough","S","Зачёркивание"],["insertUnorderedList","•","Маркерованный список"],["insertOrderedList","1.","Нумерованный список"]].map(([cmd,caption,title])=><button key={cmd} title={title} onMouseDown={e=>{e.preventDefault();commonCommand(cmd)}}>{caption}</button>)}<button title="Вставить заготовку об ударении" onMouseDown={e=>{e.preventDefault();insertCommonSnippet("stress")}}>◌́ Ударение</button><button title="Вставить заготовку о пропуске" onMouseDown={e=>{e.preventDefault();insertCommonSnippet("omission")}}>＋ Пропуск</button><button title="Вставить заготовку о замене" onMouseDown={e=>{e.preventDefault();insertCommonSnippet("replacement")}}>Замена</button></div><div ref={commonRef} className="richEditor" contentEditable suppressContentEditableWarning aria-label="Общие замечания к чтению" onInput={e=>setCommonErrors(e.currentTarget.innerHTML)} dangerouslySetInnerHTML={{__html:commonErrors}} /></div></section>
+    <section className="commonErrors"><div><p className="kicker">ОБЩИЕ ЗАМЕЧАНИЯ</p><h3>Общие замечания к чтению</h3><p>То, что относится сразу ко всему чтению. Получатель увидит текст именно в таком виде.</p></div><div className="richWrap"><div className="richToolbar" aria-label="Оформление общих замечаний"><button title="Отменить (Ctrl+Z)" onMouseDown={e=>{e.preventDefault();commonUndo(-1)}}>↶</button><button title="Вернуть (Ctrl+Shift+Z)" onMouseDown={e=>{e.preventDefault();commonUndo(1)}}>↷</button>{[["bold","B","Жирный"],["italic","I","Курсив"],["underline","U","Подчёркивание"],["strikeThrough","S","Зачёркивание"],["insertUnorderedList","•","Маркерованный список"],["insertOrderedList","1.","Нумерованный список"]].map(([cmd,caption,title])=><button key={cmd} title={title} onMouseDown={e=>{e.preventDefault();commonCommand(cmd)}}>{caption}</button>)}</div><div ref={commonRef} className="richEditor" contentEditable suppressContentEditableWarning aria-label="Общие замечания к чтению" onMouseUp={saveCommonRange} onKeyUp={saveCommonRange} onInput={e=>rememberCommon(e.currentTarget.innerHTML)} onKeyDown={e=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="z"){e.preventDefault();commonUndo(e.shiftKey?1:-1)}}} dangerouslySetInnerHTML={{__html:commonErrors}} /></div></section>
     <section className="workspace"><div className="sectionTitle"><span>0{hour}</span><div><p>ТЕКСТЫ</p><h3>{hour}-й час</h3></div></div>
     <nav className="psalmTabs" aria-label={`Тексты ${hour}-го часа`}>{data[hour].map((item) => <button key={item.id} className={openPsalm[hour]===item.id?"active":""} onClick={()=>{setOpenPsalm(old=>({...old,[hour]:item.id}));setSelection(null)}}><span>{item.kind==="prayer"?"Молитва":"Псалом"}</span><strong>{item.kind==="prayer"?item.title:item.number}</strong><small>{item.notes.length ? `${item.notes.length} замеч.` : "Без замечаний"}</small></button>)}</nav>
     <div className="psalms">{data[hour].filter(psalm=>psalm.id===openPsalm[hour]).map((psalm) => <article className="psalmCard" key={psalm.id}>
