@@ -1,0 +1,11 @@
+.git
+node_modules
+.vinext
+.next
+dist
+coverage
+.wrangler
+.sites-runtime
+outputs
+work
+npm-debug.log*
