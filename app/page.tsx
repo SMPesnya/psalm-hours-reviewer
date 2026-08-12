@@ -193,7 +193,7 @@ export default function Home() {
     updatePsalm(editingNote.psalmId, p => ({...p, notes:p.notes.map(n=>n.id===editingNote.noteId?{...n,text:comment.trim(),tags:activeTags}:n)}));
     closeNoteEditor();
   }
-  function formatComment(mode: "stress" | "bold" | "missing" | "replace" | "extra") {
+  function formatComment(mode: "stress" | "bold" | "missingLeft" | "missingBoth" | "missingRight" | "replace" | "extra") {
     const textarea = commentRef.current;
     if (!textarea) return;
     const start = textarea.selectionStart, end = textarea.selectionEnd;
@@ -201,17 +201,21 @@ export default function Home() {
     let insertion = "";
     if (mode === "stress") insertion = selected ? `${selected}\u0301` : "Ударение: [прочитано → правильно].";
     if (mode === "bold") insertion = `**${selected || "текст"}**`;
-    if (mode === "missing") insertion = `[+${selected || "пропущено"}+]`;
+    if (mode === "missingLeft") insertion = `[+${selected || "пропущено"}]`;
+    if (mode === "missingBoth") insertion = `[+${selected || "пропущено"}+]`;
+    if (mode === "missingRight") insertion = `[${selected || "пропущено"}+]`;
     if (mode === "replace") insertion = `[${selected || "прочитано"} → правильно]`;
     if (mode === "extra") insertion = `~~${selected || "лишнее"}~~`;
     changeComment(comment.slice(0,start)+insertion+comment.slice(end));
     requestAnimationFrame(()=>{textarea.focus();textarea.setSelectionRange(start+insertion.length,start+insertion.length)});
   }
   function renderFormattedComment(value: string) {
-    return value.split(/(\*\*.*?\*\*|~~.*?~~|\[\+.*?\+\]|\[[^\]]*?→[^\]]*?\])/gs).map((part,index)=>{
+    return value.split(/(\*\*.*?\*\*|~~.*?~~|\[\+.*?\+\]|\[\+[^\]]+\]|\[[^\]]+\+\]|\[[^\]]*?→[^\]]*?\])/gs).map((part,index)=>{
       if(part.startsWith("**")&&part.endsWith("**")) return <strong key={index}>{part.slice(2,-2)}</strong>;
       if(part.startsWith("~~")&&part.endsWith("~~")) return <del key={index}>{part.slice(2,-2)}</del>;
-      if(part.startsWith("[+")&&part.endsWith("+]")) return <span className="missingMark" key={index}>＋ {part.slice(2,-2)}</span>;
+      if(part.startsWith("[+")&&part.endsWith("+]")) return <span className="missingMark" key={index}>＋ {part.slice(2,-2)} ＋</span>;
+      if(part.startsWith("[+")&&part.endsWith("]")) return <span className="missingMark" key={index}>＋ {part.slice(2,-1)}</span>;
+      if(part.startsWith("[")&&part.endsWith("+]")) return <span className="missingMark" key={index}>{part.slice(1,-2)} ＋</span>;
       if(part.startsWith("[")&&part.endsWith("]")&&part.includes("→")) return <span className="replaceMark" key={index}>{part.slice(1,-1)}</span>;
       return <span key={index}>{part}</span>;
     });
@@ -273,7 +277,7 @@ export default function Home() {
   function exportStandaloneHtml() {
     const created = new Intl.DateTimeFormat("ru-RU", { day: "2-digit", month: "long", year: "numeric" }).format(new Date());
     const escapeHtml = (value: string) => value.replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char] || char);
-    const formattedComment = (value:string) => escapeHtml(value).replace(/\*\*(.*?)\*\*/gs,"<strong>$1</strong>").replace(/~~(.*?)~~/gs,'<del style="color:#9b3f31;font-weight:700">$1</del>').replace(/\[\+(.*?)\+\]/gs,'<span style="display:inline-block;margin:2px 1px;padding:2px 7px;border-radius:999px;background:#e5f2ea;color:#246b48;font-weight:700">＋ $1</span>').replace(/\[([^\]]*?→[^\]]*?)\]/gs,'<span style="display:inline-block;margin:2px 1px;padding:2px 7px;border-radius:999px;background:#e5eef5;color:#245e82;font-weight:700">$1</span>');
+    const formattedComment = (value:string) => escapeHtml(value).replace(/\*\*(.*?)\*\*/gs,"<strong>$1</strong>").replace(/~~(.*?)~~/gs,'<del style="color:#9b3f31;font-weight:700">$1</del>').replace(/\[\+(.*?)\+\]/gs,'<span style="display:inline-block;margin:2px 1px;padding:2px 7px;border-radius:999px;background:#e5f2ea;color:#246b48;font-weight:700">＋ $1 ＋</span>').replace(/\[\+([^\]]+)\]/gs,'<span style="display:inline-block;margin:2px 1px;padding:2px 7px;border-radius:999px;background:#e5f2ea;color:#246b48;font-weight:700">＋ $1</span>').replace(/\[([^\]]+)\+\]/gs,'<span style="display:inline-block;margin:2px 1px;padding:2px 7px;border-radius:999px;background:#e5f2ea;color:#246b48;font-weight:700">$1 ＋</span>').replace(/\[([^\]]*?→[^\]]*?)\]/gs,'<span style="display:inline-block;margin:2px 1px;padding:2px 7px;border-radius:999px;background:#e5eef5;color:#245e82;font-weight:700">$1</span>');
     const tagBadgesHtml = (tags:string[]|undefined) => tags?.length ? `<span class="badges">${tags.map(tag=>`<span title="${escapeHtml(tagMeta(tag).tip)}">${escapeHtml(tagMeta(tag).label)}</span>`).join("")}</span>` : "";
     const commonRulesHtml = commonValueRef.current.trim() ? `<section style="margin-top:28px"><p class="eyebrow">ОБЩИЕ ЗАМЕЧАНИЯ</p><h2 style="margin:5px 0 16px;font:28px Georgia,serif">Общие замечания к чтению</h2><div style="padding:15px 20px;border:1px solid var(--line);background:#faf8f2;line-height:1.7">${commonValueRef.current}</div></section>` : "";
     const countForHour = (h: Hour) => data[h].reduce((sum, psalm) => sum + psalm.notes.length, 0);
@@ -333,7 +337,7 @@ export default function Home() {
         <div className="tagPicker">{BUILTIN_TAGS.map(tag=><span role="button" tabIndex={0} key={tag} className={`tagChoice ${activeTags.includes(tag)?"active":""}`} title={tagMeta(tag).tip} onClick={()=>addTagLine(tag)} onKeyDown={e=>{if(e.key==="Enter"||e.key===" ")addTagLine(tag)}}>{tagMeta(tag).label}</span>)}</div>
         <div className="selectedTags">{activeTags.map(tag=><span className="tag" title={tagMeta(tag).tip} key={tag}>{tagMeta(tag).label}<button type="button" aria-label={`Убрать ${tagMeta(tag).label}`} onClick={()=>setActiveTags(old=>old.filter(x=>x!==tag))}>×</button></span>)}</div>
         <div className="customTag"><input list="known-error-tags" value={customTag} onChange={e=>setCustomTag(e.target.value)} onKeyDown={e=>{if(e.key==="Enter"){e.preventDefault();addTagLine(customTag)}}} placeholder="Свой тип ошибки…"/><datalist id="known-error-tags">{knownCustomTags.map(tag=><option value={tag} key={tag}/>)}</datalist><button type="button" onClick={()=>addTagLine(customTag)} disabled={!customTag.trim()}>Добавить</button></div>
-        <div className="formatBar" aria-label="Оформление замечания"><button type="button" onClick={()=>formatComment("stress")}>◌́ Ударение</button><button type="button" onClick={()=>formatComment("bold")}><b>Жирный</b></button><button type="button" className="missingTool" onClick={()=>formatComment("missing")}>＋ Пропущено</button><button type="button" className="replaceTool" onClick={()=>formatComment("replace")}>↔ Замена</button><button type="button" className="extraTool" onClick={()=>formatComment("extra")}><s>Лишнее</s></button></div>
+        <div className="formatBar" aria-label="Оформление замечания"><button type="button" onClick={()=>formatComment("stress")}>◌́ Ударение</button><button type="button" onClick={()=>formatComment("bold")}><b>Жирный</b></button><span className="missingGroup" aria-label="Положение пропуска"><button type="button" className="missingTool" title="Вставить перед выделенным" onClick={()=>formatComment("missingLeft")}>＋ буква</button><button type="button" className="missingTool" title="Вставить между частями слова" onClick={()=>formatComment("missingBoth")}>＋ буква ＋</button><button type="button" className="missingTool" title="Вставить после выделенного" onClick={()=>formatComment("missingRight")}>буква ＋</button></span><button type="button" className="replaceTool" onClick={()=>formatComment("replace")}>↔ Замена</button><button type="button" className="extraTool" onClick={()=>formatComment("extra")}><s>Лишнее</s></button></div>
         <p className="formatHint">{lastTag?<>Строка для бейджа «{tagMeta(lastTag).label}»: {templateFor(lastTag)}</>:"Нажмите бейдж — соответствующая строка добавится в комментарий. Следующий бейдж добавит ещё одну строку."}</p>
         <textarea ref={commentRef} autoFocus value={comment} onChange={(e)=>changeComment(e.target.value)} onKeyDown={(e)=>{if((e.ctrlKey||e.metaKey)&&e.code==="KeyZ"){e.preventDefault();commentUndo(e.shiftKey?1:-1);return}if(e.key==="Escape"){editingNote?closeNoteEditor():cancelSelection();return}if(e.key==="Enter"&&(e.metaKey||e.ctrlKey))(editingNote?saveEditedNote:addNote)()}} placeholder="Краткое замечание…"/>
         {comment.trim() && <div className="commentPreview"><small>ТАК УВИДИТ ПОЛУЧАТЕЛЬ</small><p>{renderFormattedComment(comment)}</p></div>}
