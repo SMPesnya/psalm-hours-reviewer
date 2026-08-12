@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { HOUR_PSALMS } from "./hour-psalms";
+import { MAX_IMPORT_BYTES, buildCommonRulesHtml, escapeHtml, safeStorageSet, sanitizeRichHtml, validateImportedProject } from "./project-security.mjs";
 
 type Hour = string;
 type ErrorTag = string;
@@ -179,17 +180,21 @@ export default function Home() {
   const draftRef=useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
-    try { const saved = localStorage.getItem("psalm-review-v1"); if (saved) {const parsed=JSON.parse(saved);setData(safeStore(parsed.data||parsed));if(parsed.serviceTitles)setServiceTitles(parsed.serviceTitles)} const stored=localStorage.getItem("psalm-common-errors-v1"); const common=stored&&/Буква «о»|Гласные: не заменять/.test(stored)?DEFAULT_COMMON_ERRORS:stored; if(common!==null){setCommonErrors(common);commonValueRef.current=common;commonHistoryRef.current=[common];commonHistoryIndexRef.current=0} } catch {}
+    // Однократно восстанавливаем клиентское состояние после гидратации.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    try { const saved = localStorage.getItem("psalm-review-v1"); if (saved) {const parsed=validateImportedProject(JSON.parse(saved),new Blob([saved]).size);setData(safeStore(parsed.data));setServiceTitles(parsed.serviceTitles)} const stored=localStorage.getItem("psalm-common-errors-v1"); const common=stored&&/Буква «о»|Гласные: не заменять/.test(stored)?DEFAULT_COMMON_ERRORS:sanitizeRichHtml(stored); if(common!==null){setCommonErrors(common);commonValueRef.current=common;commonHistoryRef.current=[common];commonHistoryIndexRef.current=0} } catch {}
     setReady(true);
   }, []);
-  useEffect(() => { if (ready) localStorage.setItem("psalm-review-v1", JSON.stringify({data,serviceTitles})); }, [data,serviceTitles,ready]);
-  useEffect(() => { if (ready) localStorage.setItem("psalm-common-errors-v1", commonErrors); }, [commonErrors, ready]);
+  useEffect(() => { if (ready) safeStorageSet(localStorage,"psalm-review-v1",JSON.stringify({data,serviceTitles})); }, [data,serviceTitles,ready]);
+  useEffect(() => { if (ready) safeStorageSet(localStorage,"psalm-common-errors-v1",sanitizeRichHtml(commonErrors)); }, [commonErrors, ready]);
   useEffect(() => { if(ready&&commonRef.current) commonRef.current.innerHTML=commonValueRef.current; }, [ready]);
   useEffect(()=>{
     if(!ready)return;const holder=document.createElement("div");holder.innerHTML=commonValueRef.current;let changed=false;
     holder.querySelectorAll("p").forEach(row=>{if(/^Произношение:\s*\p{L}\s*→\s*\p{L}$/u.test(row.textContent?.trim()||"")){row.remove();changed=true}});
     holder.querySelectorAll(":scope > section").forEach(section=>{const title=section.querySelector("p,strong")?.textContent?.trim()||"Тематический раздел";const details=document.createElement("details");details.className="commonTopic";details.innerHTML=`<summary>${title}</summary><div>${section.innerHTML}</div>`;section.replaceWith(details);changed=true});
     if(!holder.querySelector(":scope > details.commonTopic")){const children=[...holder.children];let current:HTMLDetailsElement|null=null;for(const child of children){const heading=child.matches("p")?child.querySelector("strong")?.textContent?.trim():"";if(heading){current=document.createElement("details");current.className="commonTopic";current.innerHTML=`<summary>${heading.replace(/[.:]$/,"")}</summary><div></div>`;holder.insertBefore(current,child);child.remove();changed=true}else if(current)current.querySelector("div")?.appendChild(child)}}
+    // Однократная миграция сохранённого HTML в актуальный формат.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     if(changed){commonValueRef.current=holder.innerHTML;setCommonErrors(holder.innerHTML);if(commonRef.current)commonRef.current.innerHTML=holder.innerHTML}
   },[ready]);
 
@@ -345,10 +350,10 @@ export default function Home() {
     range.deleteContents();range.insertNode(node);range.collapse(false);rememberCommon(editor.innerHTML);saveCommonRange();
   }
   function rememberCommon(html:string){
-    commonValueRef.current=html;if(ready)localStorage.setItem("psalm-common-errors-v1",html);
+    const sanitized=sanitizeRichHtml(html);commonValueRef.current=sanitized;if(commonRef.current&&sanitized!==html)commonRef.current.innerHTML=sanitized;if(ready)safeStorageSet(localStorage,"psalm-common-errors-v1",sanitized);
     const history=commonHistoryRef.current,index=commonHistoryIndexRef.current;
-    if(history[index]===html)return;
-    commonHistoryRef.current=[...history.slice(0,index+1),html].slice(-100);
+    if(history[index]===sanitized)return;
+    commonHistoryRef.current=[...history.slice(0,index+1),sanitized].slice(-100);
     commonCaretHistoryRef.current=[...commonCaretHistoryRef.current.slice(0,index+1),getCommonCaretOffset()].slice(-100);
     commonHistoryIndexRef.current=commonHistoryRef.current.length-1;
   }
@@ -356,7 +361,7 @@ export default function Home() {
     const next=Math.max(0,Math.min(commonHistoryRef.current.length-1,commonHistoryIndexRef.current+direction));
     if(next===commonHistoryIndexRef.current)return;
     commonHistoryIndexRef.current=next; const html=commonHistoryRef.current[next];
-    commonValueRef.current=html;if(commonRef.current){commonRef.current.innerHTML=html;restoreCommonCaret(commonCaretHistoryRef.current[next]??0)}if(ready)localStorage.setItem("psalm-common-errors-v1",html);
+    commonValueRef.current=html;if(commonRef.current){commonRef.current.innerHTML=html;restoreCommonCaret(commonCaretHistoryRef.current[next]??0)}if(ready)safeStorageSet(localStorage,"psalm-common-errors-v1",html);
   }
   function getCommonCaretOffset(){
     const editor=commonRef.current,selection=window.getSelection();if(!editor||!selection?.rangeCount||!editor.contains(selection.anchorNode))return 0;
@@ -416,7 +421,7 @@ export default function Home() {
   const exportKey=(service:string,item:string)=>`${service}::${item}`;
   function chooseReviewed(){setExportSelection(new Set(serviceIds.flatMap(service=>(data[service]||[]).filter(item=>item.notes.length).map(item=>exportKey(service,item.id)))))}
   function selectServiceForExport(service:string){setExportSelection(old=>{const next=new Set(old);for(const item of data[service]||[])next.add(exportKey(service,item.id));return next})}
-  function toggleExport(service:string,item:string){const key=exportKey(service,item);setExportSelection(old=>{const next=new Set(old);next.has(key)?next.delete(key):next.add(key);return next})}
+  function toggleExport(service:string,item:string){const key=exportKey(service,item);setExportSelection(old=>{const next=new Set(old);if(next.has(key))next.delete(key);else next.add(key);return next})}
   function exportData() {
     const url = URL.createObjectURL(new Blob([JSON.stringify({data,serviceTitles, commonErrors:commonValueRef.current}, null, 2)], { type: "application/json" }));
     const a = document.createElement("a"); a.href = url; a.download = `obratnaya-svyaz-chtecu-${new Date().toISOString().slice(0,10)}.json`; a.click(); URL.revokeObjectURL(url);
@@ -427,7 +432,6 @@ export default function Home() {
     const exportDataFor=(service:string)=>(data[service]||[]).filter(item=>chosen.has(exportKey(service,item.id)));
     if(!exportServices.length){alert("Отметьте хотя бы один текст для результата или добавьте к нему замечание.");return}
     const created = new Intl.DateTimeFormat("ru-RU", { day: "2-digit", month: "long", year: "numeric" }).format(new Date());
-    const escapeHtml = (value: string) => value.replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char] || char);
     const formattedComment = (value:string):string => {
       let html="",cursor=0;
       while(cursor<value.length){const candidates=[value.indexOf("**",cursor),value.indexOf("~~",cursor),value.indexOf("[",cursor),value.indexOf("▯",cursor),value.indexOf("·",cursor)].filter(pos=>pos>=0);if(!candidates.length)return html+escapeHtml(value.slice(cursor));const start=Math.min(...candidates);html+=escapeHtml(value.slice(cursor,start));
@@ -440,7 +444,7 @@ export default function Home() {
       }return html;
     };
     const tagBadgesHtml = (tags:string[]|undefined) => tags?.length ? `<span class="badges">${tags.map(tag=>`<span title="${escapeHtml(tagMeta(tag).tip)}">${escapeHtml(tagMeta(tag).label)}</span>`).join("")}</span>` : "";
-    const commonRulesHtml = includeCommonInReport&&commonValueRef.current.trim() ? `<details class="collapse commonCollapse"><summary><span><small>ОБЩИЕ ЗАМЕЧАНИЯ</small><strong>Общие замечания к чтению</strong></span><span class="collapseHint">Развернуть</span></summary><div class="collapseBody commonBody">${commonValueRef.current}</div></details>` : "";
+    const commonRulesHtml = buildCommonRulesHtml(commonValueRef.current,includeCommonInReport);
     const countForHour = (h: Hour) => exportDataFor(h).reduce((sum, psalm) => sum + psalm.notes.length, 0);
     const markedText = (psalm: Psalm) => {
       let result = "", cursor = 0;
@@ -484,7 +488,7 @@ export default function Home() {
   }
   async function importData(file?: File) {
     if (!file) return;
-    try { const parsed=JSON.parse(await file.text()); setData(safeStore(parsed.data||parsed)); if(parsed.serviceTitles)setServiceTitles(parsed.serviceTitles); if(typeof parsed.commonErrors==="string"){setCommonErrors(parsed.commonErrors);commonValueRef.current=parsed.commonErrors;commonHistoryRef.current=[parsed.commonErrors];commonHistoryIndexRef.current=0;if(commonRef.current)commonRef.current.innerHTML=parsed.commonErrors} } catch { alert("Не удалось прочитать файл. Выберите резервную копию JSON."); }
+    try { if(file.size>MAX_IMPORT_BYTES)throw new Error("Файл превышает допустимый размер 2 МБ"); const imported=validateImportedProject(JSON.parse(await file.text()),file.size); setData(safeStore(imported.data)); setServiceTitles(imported.serviceTitles); setCommonErrors(imported.commonErrors);commonValueRef.current=imported.commonErrors;commonHistoryRef.current=[imported.commonErrors];commonHistoryIndexRef.current=0;if(commonRef.current)commonRef.current.innerHTML=imported.commonErrors } catch(error) { alert(error instanceof Error?error.message:"Не удалось прочитать файл. Выберите резервную копию JSON."); }
   }
 
   return <main>
@@ -512,7 +516,7 @@ export default function Home() {
         <div className="customTag"><input list="known-error-tags" value={customTag} onChange={e=>setCustomTag(e.target.value)} onKeyDown={e=>{if(e.key==="Enter"){e.preventDefault();addTagLine(customTag)}}} placeholder="Свой тип ошибки…"/><datalist id="known-error-tags">{knownCustomTags.map(tag=><option value={tag} key={tag}/>)}</datalist><button type="button" onClick={()=>addTagLine(customTag)} disabled={!customTag.trim()}>Добавить</button></div>
         <div className="formatBar" aria-label="Оформление замечания"><button type="button" onClick={()=>formatComment("stress")}>◌́ Ударение</button><button type="button" onClick={()=>formatComment("bold")}><b>Жирный</b></button><button type="button" className="missingSlotTool" title="Поставить красную точку на месте пропущенной буквы" onClick={()=>formatComment("missingSlot")}>· Пропуск</button><span className="missingGroup" aria-label="Положение пропуска"><button type="button" className="missingTool" title="Вставить перед выделенным" onClick={()=>formatComment("missingLeft")}>＋ буква</button><button type="button" className="missingTool" title="Вставить между частями слова" onClick={()=>formatComment("missingBoth")}>＋ буква ＋</button><button type="button" className="missingTool" title="Вставить после выделенного" onClick={()=>formatComment("missingRight")}>буква ＋</button></span><button type="button" className="replaceTool" onClick={()=>formatComment("replace")}>↔ Замена</button><button type="button" className="extraTool" onClick={()=>formatComment("extra")}><s>Лишнее</s></button></div>
         <p className="formatHint">{lastTag?<>Строка для бейджа «{tagMeta(lastTag).label}»: {templateFor(lastTag)}</>:"Нажмите бейдж — соответствующая строка добавится в комментарий. Следующий бейдж добавит ещё одну строку."}</p>
-        <textarea ref={commentRef} autoFocus value={comment} onChange={(e)=>changeComment(e.target.value,e.target.selectionStart,e.target.selectionEnd)} onKeyDown={(e)=>{if((e.ctrlKey||e.metaKey)&&e.code==="KeyZ"){e.preventDefault();commentUndo(e.shiftKey?1:-1);return}if(e.key==="Escape"){editingNote?closeNoteEditor():cancelSelection();return}if(e.key==="Enter"&&(e.metaKey||e.ctrlKey))(editingNote?saveEditedNote:addNote)()}} placeholder="Краткое замечание…"/>
+        <textarea ref={commentRef} autoFocus value={comment} onChange={(e)=>changeComment(e.target.value,e.target.selectionStart,e.target.selectionEnd)} onKeyDown={(e)=>{if((e.ctrlKey||e.metaKey)&&e.code==="KeyZ"){e.preventDefault();commentUndo(e.shiftKey?1:-1);return}if(e.key==="Escape"){if(editingNote)closeNoteEditor();else cancelSelection();return}if(e.key==="Enter"&&(e.metaKey||e.ctrlKey))(editingNote?saveEditedNote:addNote)()}} placeholder="Краткое замечание…"/>
         {comment.trim() && <div className="commentPreview"><small>ТАК УВИДИТ ПОЛУЧАТЕЛЬ</small><p>{renderFormattedComment(comment)}</p></div>}
         <div><button className="ghost" onClick={editingNote?closeNoteEditor:cancelSelection}>Отмена</button><button className="dark" onClick={editingNote?saveEditedNote:addNote} disabled={!comment.trim()}>{editingNote?"Сохранить изменения":"Добавить комментарий"}</button></div>
         <small>Выделите часть комментария и нажмите нужную кнопку · Ctrl / ⌘ + Enter — сохранить</small>
