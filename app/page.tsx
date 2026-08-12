@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 
 type Hour = "3" | "6";
-type ErrorTag = "stress" | "pronunciation" | "omission" | "replacement" | "ending" | "mixed";
+type ErrorTag = string;
 type Note = { id: string; start: number; end: number; text: string; quote?: string; tags?: ErrorTag[] };
 type Psalm = { id: string; number: string; title?: string; kind?: "psalm" | "prayer"; text: string; notes: Note[] };
 type Store = Record<Hour, Psalm[]>;
@@ -26,11 +26,13 @@ const PRAYERS: Record<string, string> = {
 };
 
 const DEFAULT_COMMON_ERRORS = `<ul><li><strong>Буква «о».</strong> Читать ясно как [о], не заменяя звуком [а]. Примеры: <strong>Господь, от, помилуй, молитву, моего, помогает</strong>.</li><li><strong>Ударения.</strong> Читать по знакам ударения в тексте и не переносить ударение на другой слог.</li></ul>`;
-const TAGS: Record<ErrorTag,{label:string;tip:string}> = {
+const TAGS: Record<string,{label:string;tip:string}> = {
   stress:{label:"Ударение",tip:"Ударение поставлено на другой слог"}, pronunciation:{label:"Произношение",tip:"Буква или сочетание букв произнесены иначе"},
   omission:{label:"Пропуск",tip:"Буква, слог или слово пропущены"}, replacement:{label:"Замена",tip:"Прочитано другое слово или другая форма"},
-  ending:{label:"Окончание",tip:"Неверно прочитано окончание слова"}, mixed:{label:"Смешанная ошибка",tip:"В одном фрагменте несколько разных ошибок"},
+  ending:{label:"Окончание",tip:"Неверно прочитано окончание слова"}, extra:{label:"Лишнее",tip:"Добавлена лишняя буква, слог или слово"},
 };
+const BUILTIN_TAGS = ["stress","pronunciation","omission","replacement","ending","extra"];
+const tagMeta = (tag:string) => TAGS[tag] || {label:tag,tip:`Пользовательская категория: ${tag}`};
 
 const INITIAL: Store = {
   "3": [
@@ -101,6 +103,8 @@ export default function Home() {
   const [selection, setSelection] = useState<{ psalmId: string; start: number; end: number; quote: string } | null>(null);
   const [comment, setComment] = useState("");
   const [activeTags, setActiveTags] = useState<ErrorTag[]>([]);
+  const [customTag, setCustomTag] = useState("");
+  const [lastTag, setLastTag] = useState<string | null>(null);
   const [editingNote, setEditingNote] = useState<{psalmId:string; noteId:string; quote:string} | null>(null);
   const [commonErrors, setCommonErrors] = useState(DEFAULT_COMMON_ERRORS);
   const commentRef = useRef<HTMLTextAreaElement>(null);
@@ -108,17 +112,30 @@ export default function Home() {
   const commonRangeRef = useRef<Range | null>(null);
   const commonHistoryRef = useRef<string[]>([DEFAULT_COMMON_ERRORS]);
   const commonHistoryIndexRef = useRef(0);
+  const commonValueRef = useRef(DEFAULT_COMMON_ERRORS);
+  const commentHistoryRef = useRef<string[]>([""]);
+  const commentHistoryIndexRef = useRef(0);
   const fileRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    try { const saved = localStorage.getItem("psalm-review-v1"); if (saved) setData(safeStore(JSON.parse(saved))); const common=localStorage.getItem("psalm-common-errors-v1"); if(common!==null){setCommonErrors(common);commonHistoryRef.current=[common];commonHistoryIndexRef.current=0} } catch {}
+    try { const saved = localStorage.getItem("psalm-review-v1"); if (saved) setData(safeStore(JSON.parse(saved))); const common=localStorage.getItem("psalm-common-errors-v1"); if(common!==null){setCommonErrors(common);commonValueRef.current=common;commonHistoryRef.current=[common];commonHistoryIndexRef.current=0} } catch {}
     setReady(true);
   }, []);
   useEffect(() => { if (ready) localStorage.setItem("psalm-review-v1", JSON.stringify(data)); }, [data, ready]);
   useEffect(() => { if (ready) localStorage.setItem("psalm-common-errors-v1", commonErrors); }, [commonErrors, ready]);
 
   const noteCount = useMemo(() => [...data["3"], ...data["6"]].reduce((sum, p) => sum + p.notes.length, 0), [data]);
+  const knownCustomTags = useMemo(() => Array.from(new Set([...data["3"],...data["6"]].flatMap(p=>p.notes.flatMap(n=>n.tags||[])).filter(tag=>!TAGS[tag]))).sort(),[data]);
   const updatePsalm = (id: string, fn: (p: Psalm) => Psalm) => setData((old) => ({ ...old, [hour]: old[hour].map((p) => p.id === id ? fn(p) : p) }));
+  function startComment(value:string){setComment(value);commentHistoryRef.current=[value];commentHistoryIndexRef.current=0}
+  function changeComment(value:string){
+    setComment(value);const history=commentHistoryRef.current,index=commentHistoryIndexRef.current;
+    if(history[index]===value)return;commentHistoryRef.current=[...history.slice(0,index+1),value].slice(-150);commentHistoryIndexRef.current=commentHistoryRef.current.length-1;
+  }
+  function commentUndo(direction:-1|1){
+    const next=Math.max(0,Math.min(commentHistoryRef.current.length-1,commentHistoryIndexRef.current+direction));if(next===commentHistoryIndexRef.current)return;
+    commentHistoryIndexRef.current=next;setComment(commentHistoryRef.current[next]);requestAnimationFrame(()=>commentRef.current?.focus());
+  }
 
   function saveText(psalm: Psalm) {
     updatePsalm(psalm.id, (p) => ({ ...p, text: draft, notes: draft === p.text ? p.notes : [] }));
@@ -137,12 +154,13 @@ export default function Home() {
     };
     const before = range.cloneRange(); before.selectNodeContents(element); before.setEnd(range.startContainer, range.startOffset);
     const start = cleanText(before).length, quote = cleanText(range);
-    if (quote.trim()) { setSelection({ psalmId: psalm.id, start, end: start + quote.length, quote }); setComment(""); setActiveTags([]); }
+    if (quote.trim()) { setSelection({ psalmId: psalm.id, start, end: start + quote.length, quote }); startComment(""); setActiveTags([]); setLastTag(null); setCustomTag(""); }
   }
   function cancelSelection() {
     setSelection(null);
-    setComment("");
+    startComment("");
     setActiveTags([]);
+    setLastTag(null); setCustomTag("");
     window.getSelection()?.removeAllRanges();
   }
   function addNote() {
@@ -153,7 +171,7 @@ export default function Home() {
   function saveEditedNote() {
     if (!editingNote || !comment.trim()) return;
     updatePsalm(editingNote.psalmId, p => ({...p, notes:p.notes.map(n=>n.id===editingNote.noteId?{...n,text:comment.trim(),tags:activeTags}:n)}));
-    setEditingNote(null); setComment(""); setActiveTags([]);
+    setEditingNote(null); startComment(""); setActiveTags([]);
   }
   function formatComment(mode: "stress" | "bold" | "missing" | "replace" | "extra") {
     const textarea = commentRef.current;
@@ -166,7 +184,7 @@ export default function Home() {
     if (mode === "missing") insertion = `[+${selected || "пропущено"}+]`;
     if (mode === "replace") insertion = `[${selected || "прочитано"} → правильно]`;
     if (mode === "extra") insertion = `~~${selected || "лишнее"}~~`;
-    setComment(comment.slice(0,start)+insertion+comment.slice(end));
+    changeComment(comment.slice(0,start)+insertion+comment.slice(end));
     requestAnimationFrame(()=>{textarea.focus();textarea.setSelectionRange(start+insertion.length,start+insertion.length)});
   }
   function renderFormattedComment(value: string) {
@@ -182,7 +200,7 @@ export default function Home() {
     const parts: React.ReactNode[] = []; let cursor = 0;
     psalm.notes.forEach((note) => {
       if (note.start > cursor) parts.push(psalm.text.slice(cursor, note.start));
-      parts.push(<mark key={note.id} className="annotated" tabIndex={0} onClick={(event)=>{event.stopPropagation();setEditingNote({psalmId:psalm.id,noteId:note.id,quote:psalm.text.slice(note.start,note.end)});setComment(note.text);setActiveTags(note.tags||[])}}>{psalm.text.slice(note.start, note.end)}<span className="tooltip" role="tooltip"><span className="tagRow">{(note.tags||[]).map(tag=><span className={`tag tag-${tag}`} title={TAGS[tag].tip} key={tag}>{TAGS[tag].label}</span>)}</span>{renderFormattedComment(note.text)}</span></mark>);
+      parts.push(<mark key={note.id} className="annotated" tabIndex={0} onClick={(event)=>{event.stopPropagation();setEditingNote({psalmId:psalm.id,noteId:note.id,quote:psalm.text.slice(note.start,note.end)});startComment(note.text);setActiveTags(note.tags||[]);setLastTag((note.tags||[]).at(-1)||null)}}>{psalm.text.slice(note.start, note.end)}<span className="tooltip" role="tooltip"><span className="tagRow">{(note.tags||[]).map(tag=><span className={`tag tag-${tag}`} title={tagMeta(tag).tip} key={tag}>{tagMeta(tag).label}</span>)}</span>{renderFormattedComment(note.text)}</span></mark>);
       cursor = note.end;
     });
     parts.push(psalm.text.slice(cursor)); return parts;
@@ -194,8 +212,15 @@ export default function Home() {
     document.execCommand(command, false, value);
     rememberCommon(editor.innerHTML);
   }
+  function commonSemanticMark(kind:"stress"|"omission"|"replacement"|"extra"){
+    const editor=commonRef.current,range=commonRangeRef.current;if(!editor||!range||range.collapsed)return;
+    editor.focus();const selected=range.toString();let node:Node;
+    if(kind==="stress")node=document.createTextNode(selected+"\u0301");
+    else {const element=document.createElement(kind==="extra"?"del":"span");element.className=`rich-${kind}`;element.title=tagMeta(kind).tip;element.textContent=selected;node=element}
+    range.deleteContents();range.insertNode(node);range.collapse(false);rememberCommon(editor.innerHTML);saveCommonRange();
+  }
   function rememberCommon(html:string){
-    setCommonErrors(html);
+    commonValueRef.current=html;if(ready)localStorage.setItem("psalm-common-errors-v1",html);
     const history=commonHistoryRef.current,index=commonHistoryIndexRef.current;
     if(history[index]===html)return;
     commonHistoryRef.current=[...history.slice(0,index+1),html].slice(-100);
@@ -205,32 +230,39 @@ export default function Home() {
     const next=Math.max(0,Math.min(commonHistoryRef.current.length-1,commonHistoryIndexRef.current+direction));
     if(next===commonHistoryIndexRef.current)return;
     commonHistoryIndexRef.current=next; const html=commonHistoryRef.current[next];
-    if(commonRef.current)commonRef.current.innerHTML=html; setCommonErrors(html);
+    commonValueRef.current=html;if(commonRef.current)commonRef.current.innerHTML=html;if(ready)localStorage.setItem("psalm-common-errors-v1",html);
   }
   function saveCommonRange(){
     const selection=window.getSelection();
     if(selection?.rangeCount&&commonRef.current?.contains(selection.anchorNode))commonRangeRef.current=selection.getRangeAt(0).cloneRange();
   }
-  function applyTemplate(tag:ErrorTag) {
-    setActiveTags(tag==="mixed"?["mixed"]:[tag]);
-    const templates:Record<ErrorTag,string>={stress:"Неправильное ударение: вы прочитали «…», а нужно «…».",pronunciation:"Ошибка произношения: вы прочитали «…», а нужно «…».",omission:"Пропущено: «…».",replacement:"Вы прочитали «…», а нужно «…».",ending:"Неверное окончание: вы прочитали «…», а нужно «…».",mixed:"Несколько ошибок: вы прочитали «…», а нужно «…»."};
-    setComment(templates[tag]); requestAnimationFrame(()=>commentRef.current?.focus());
+  function templateFor(tag:string){
+    const templates:Record<string,string>={stress:"Неправильное ударение: вы прочитали «…», а нужно «…».",pronunciation:"Ошибка произношения: вы прочитали «…», а нужно «…».",omission:"Пропущено: «…».",replacement:"Вы прочитали «…», а нужно «…».",ending:"Неверное окончание: вы прочитали «…», а нужно «…».",extra:"Лишнее: добавлено «…»."};
+    return templates[tag]||`${tag}: …`;
+  }
+  function addTagLine(tag:string) {
+    const clean=tag.trim();if(!clean)return;
+    if(activeTags.includes(clean)){setLastTag(clean);return}
+    setActiveTags(old=>old.includes(clean)?old:[...old,clean]);setLastTag(clean);
+    changeComment(`${comment.trimEnd()}${comment.trim()?"\n":""}${templateFor(clean)}`);
+    setCustomTag("");requestAnimationFrame(()=>commentRef.current?.focus());
   }
   function exportData() {
-    const url = URL.createObjectURL(new Blob([JSON.stringify({data, commonErrors}, null, 2)], { type: "application/json" }));
+    const url = URL.createObjectURL(new Blob([JSON.stringify({data, commonErrors:commonValueRef.current}, null, 2)], { type: "application/json" }));
     const a = document.createElement("a"); a.href = url; a.download = `proverka-psalmov-${new Date().toISOString().slice(0,10)}.json`; a.click(); URL.revokeObjectURL(url);
   }
   function exportStandaloneHtml() {
     const created = new Intl.DateTimeFormat("ru-RU", { day: "2-digit", month: "long", year: "numeric" }).format(new Date());
     const escapeHtml = (value: string) => value.replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char] || char);
     const formattedComment = (value:string) => escapeHtml(value).replace(/\*\*(.*?)\*\*/gs,"<strong>$1</strong>").replace(/~~(.*?)~~/gs,'<del style="color:#9b3f31;font-weight:700">$1</del>').replace(/\[\+(.*?)\+\]/gs,'<span style="display:inline-block;margin:2px 1px;padding:2px 7px;border-radius:999px;background:#e5f2ea;color:#246b48;font-weight:700">＋ $1</span>').replace(/\[([^\]]*?→[^\]]*?)\]/gs,'<span style="display:inline-block;margin:2px 1px;padding:2px 7px;border-radius:999px;background:#e5eef5;color:#245e82;font-weight:700">$1</span>');
-    const commonRulesHtml = commonErrors.trim() ? `<section style="margin-top:28px"><p class="eyebrow">ОБЩИЕ ЗАМЕЧАНИЯ</p><h2 style="margin:5px 0 16px;font:28px Georgia,serif">Общие замечания к чтению</h2><div style="padding:15px 20px;border:1px solid var(--line);background:#faf8f2;line-height:1.7">${commonErrors}</div></section>` : "";
+    const tagBadgesHtml = (tags:string[]|undefined) => tags?.length ? `<span class="badges">${tags.map(tag=>`<span title="${escapeHtml(tagMeta(tag).tip)}">${escapeHtml(tagMeta(tag).label)}</span>`).join("")}</span>` : "";
+    const commonRulesHtml = commonValueRef.current.trim() ? `<section style="margin-top:28px"><p class="eyebrow">ОБЩИЕ ЗАМЕЧАНИЯ</p><h2 style="margin:5px 0 16px;font:28px Georgia,serif">Общие замечания к чтению</h2><div style="padding:15px 20px;border:1px solid var(--line);background:#faf8f2;line-height:1.7">${commonValueRef.current}</div></section>` : "";
     const countForHour = (h: Hour) => data[h].reduce((sum, psalm) => sum + psalm.notes.length, 0);
     const markedText = (psalm: Psalm) => {
       let result = "", cursor = 0;
       for (const note of [...psalm.notes].sort((a, b) => a.start - b.start)) {
         result += escapeHtml(psalm.text.slice(cursor, note.start));
-        result += `<mark class="note" tabindex="0">${escapeHtml(psalm.text.slice(note.start, note.end))}<span class="tip" role="tooltip">${formattedComment(note.text)}</span></mark>`;
+        result += `<mark class="note" tabindex="0">${escapeHtml(psalm.text.slice(note.start, note.end))}<span class="tip" role="tooltip">${tagBadgesHtml(note.tags)}${formattedComment(note.text)}</span></mark>`;
         cursor = note.end;
       }
       return result + escapeHtml(psalm.text.slice(cursor));
@@ -239,13 +271,13 @@ export default function Home() {
     const label = (item: Psalm) => item.kind === "prayer" ? (item.title || "Молитва") : `Псалом ${item.number}`;
     const psalmTabsHtml = (["3", "6"] as Hour[]).map((h) => `<nav class="psalms" data-psalm-tabs="${h}"${h === "3" ? "" : " hidden"}>${data[h].map((psalm, index) => `<button class="${index === 0 ? "active" : ""}" data-psalm="${escapeHtml(psalm.id)}" data-hour="${h}" aria-pressed="${index === 0}"><strong>${escapeHtml(label(psalm))}</strong><span>${psalm.notes.length ? `${psalm.notes.length} замеч.` : "Без замечаний"}</span></button>`).join("")}</nav>`).join("");
     const pagesHtml = (["3", "6"] as Hour[]).flatMap((h) => data[h].map((psalm, index) => {
-      const notes = psalm.notes.length ? `<div class="list">${psalm.notes.map((note, noteIndex) => `<div class="item"><b>${noteIndex + 1}</b><p><strong>«${escapeHtml(psalm.text.slice(note.start,note.end))}»</strong><br>${formattedComment(note.text)}</p></div>`).join("")}</div>` : `<div class="empty">К этому тексту замечаний нет.</div>`;
+      const notes = psalm.notes.length ? `<div class="list">${psalm.notes.map((note, noteIndex) => `<div class="item"><b>${noteIndex + 1}</b><p><strong>«${escapeHtml(psalm.text.slice(note.start,note.end))}»</strong>${tagBadgesHtml(note.tags)}<br>${formattedComment(note.text)}</p></div>`).join("")}</div>` : `<div class="empty">К этому тексту замечаний нет.</div>`;
       return `<article data-page="${escapeHtml(psalm.id)}" data-hour="${h}"${h === "3" && index === 0 ? "" : " hidden"}><div class="head"><h2>${escapeHtml(label(psalm))}</h2><span>${psalm.notes.length ? `${psalm.notes.length} замечаний` : "Без замечаний"}</span></div><div class="text">${markedText(psalm)}</div>${notes}</article>`;
     })).join("");
     const html = `<!doctype html>
 <html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Тексты 3-го и 6-го часа — замечания</title><style>
-:root{--ink:#17211f;--paper:#f4f1e8;--line:#d2ccbd;--red:#a43e2f;--green:#38564d}*{box-sizing:border-box}[hidden]{display:none!important}body{margin:0;background:var(--paper);color:var(--ink);font-family:Arial,sans-serif}button{font:inherit;cursor:pointer}.top{padding:28px clamp(20px,7vw,100px);display:flex;justify-content:space-between;align-items:end;border-bottom:1px solid var(--line);background:#f8f6ef}.eyebrow{margin:0 0 7px;color:var(--red);font-size:10px;font-weight:800;letter-spacing:.22em}.top h1{margin:0;font:700 clamp(25px,4vw,40px) Georgia,serif}.date{font-size:12px;color:#6f7874}.intro{padding:36px clamp(20px,7vw,100px) 28px}.intro p{max-width:720px;line-height:1.65;color:#59635f}.tabs{display:grid;grid-template-columns:1fr 1fr;padding:0 clamp(20px,7vw,100px);border-block:1px solid var(--line)}.tabs button,.psalms button{border:0;border-left:1px solid var(--line);background:transparent;padding:18px 24px;text-align:left}.tabs button:last-child{border-right:1px solid var(--line)}.tabs strong{font:38px Georgia}.tabs span{margin-left:16px;font-size:11px;color:#77807c}.tabs .active{background:var(--green);color:white}.tabs .active span{color:#dce5e1}.content{padding:42px clamp(20px,7vw,100px) 80px}.psalms{display:grid;grid-template-columns:repeat(3,1fr);border:1px solid var(--line);border-bottom:0}.psalms button{border-left:0;border-right:1px solid var(--line);background:#eee9dd}.psalms button:last-child{border-right:0}.psalms strong{font:31px Georgia;color:var(--red)}.psalms span{display:block;margin-top:4px;font-size:10px;color:#747d79}.psalms .active{background:#faf8f2;box-shadow:inset 0 4px var(--green)}article{background:#faf8f2;border:1px solid var(--line)}.head{padding:19px 28px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:center}.head h2{font:34px Georgia;margin:0}.head span{font-size:11px;color:#737c78}.text{padding:34px clamp(22px,5vw,70px);font:19px/1.95 Georgia,serif;white-space:pre-wrap}.note{position:relative;background:#e8b55d;border-bottom:2px solid #9a4e2e;padding:1px 0}.tip{visibility:hidden;opacity:0;position:absolute;z-index:5;left:50%;bottom:calc(100% + 10px);transform:translateX(-50%);width:min(260px,80vw);padding:12px 14px;background:var(--ink);color:#fff;font:12px/1.5 Arial;border-radius:2px;transition:.15s}.note:hover .tip,.note:focus .tip,.note.open .tip{visibility:visible;opacity:1}.list{border-top:1px solid var(--line);padding:16px 28px 24px}.item{display:grid;grid-template-columns:25px 1fr;gap:10px;padding:11px 0;border-bottom:1px solid #e2ded4;font-size:13px;line-height:1.55}.item b{color:var(--red)}.item p{margin:0}.empty{padding:42px;color:#78817d;text-align:center}footer{padding:22px;text-align:center;border-top:1px solid var(--line);font-size:11px;color:#77807c}@media(max-width:600px){.top{display:block}.date{margin-top:14px}.tabs{padding:0}.tabs button{padding:15px}.tabs strong{font-size:30px}.tabs span{display:block;margin:4px 0 0}.content{padding:28px 12px 55px}.psalms button{padding:13px 10px}.text{padding:25px 19px;font-size:18px}.tip{position:fixed;left:16px;right:16px;bottom:18px;transform:none;width:auto}.head{padding:16px 20px}}
+:root{--ink:#17211f;--paper:#f4f1e8;--line:#d2ccbd;--red:#a43e2f;--green:#38564d}*{box-sizing:border-box}[hidden]{display:none!important}body{margin:0;background:var(--paper);color:var(--ink);font-family:Arial,sans-serif}button{font:inherit;cursor:pointer}.badges{display:flex!important;flex-wrap:wrap;gap:5px;margin:6px 0!important}.badges span{display:inline-block!important;margin:0!important;border-radius:999px;padding:3px 7px;background:#f1d999;color:#26312e!important;font-size:9px!important;font-weight:800}.top{padding:28px clamp(20px,7vw,100px);display:flex;justify-content:space-between;align-items:end;border-bottom:1px solid var(--line);background:#f8f6ef}.eyebrow{margin:0 0 7px;color:var(--red);font-size:10px;font-weight:800;letter-spacing:.22em}.top h1{margin:0;font:700 clamp(25px,4vw,40px) Georgia,serif}.date{font-size:12px;color:#6f7874}.intro{padding:36px clamp(20px,7vw,100px) 28px}.intro p{max-width:720px;line-height:1.65;color:#59635f}.tabs{display:grid;grid-template-columns:1fr 1fr;padding:0 clamp(20px,7vw,100px);border-block:1px solid var(--line)}.tabs button,.psalms button{border:0;border-left:1px solid var(--line);background:transparent;padding:18px 24px;text-align:left}.tabs button:last-child{border-right:1px solid var(--line)}.tabs strong{font:38px Georgia}.tabs span{margin-left:16px;font-size:11px;color:#77807c}.tabs .active{background:var(--green);color:white}.tabs .active span{color:#dce5e1}.content{padding:42px clamp(20px,7vw,100px) 80px}.psalms{display:grid;grid-template-columns:repeat(3,1fr);border:1px solid var(--line);border-bottom:0}.psalms button{border-left:0;border-right:1px solid var(--line);background:#eee9dd}.psalms button:last-child{border-right:0}.psalms strong{font:31px Georgia;color:var(--red)}.psalms span{display:block;margin-top:4px;font-size:10px;color:#747d79}.psalms .active{background:#faf8f2;box-shadow:inset 0 4px var(--green)}article{background:#faf8f2;border:1px solid var(--line)}.head{padding:19px 28px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:center}.head h2{font:34px Georgia;margin:0}.head span{font-size:11px;color:#737c78}.text{padding:34px clamp(22px,5vw,70px);font:19px/1.95 Georgia,serif;white-space:pre-wrap}.note{position:relative;background:#e8b55d;border-bottom:2px solid #9a4e2e;padding:1px 0}.tip{visibility:hidden;opacity:0;position:absolute;z-index:5;left:50%;bottom:calc(100% + 10px);transform:translateX(-50%);width:min(260px,80vw);padding:12px 14px;background:var(--ink);color:#fff;font:12px/1.5 Arial;border-radius:2px;transition:.15s;white-space:pre-line}.note:hover .tip,.note:focus .tip,.note.open .tip{visibility:visible;opacity:1}.list{border-top:1px solid var(--line);padding:16px 28px 24px}.item{display:grid;grid-template-columns:25px 1fr;gap:10px;padding:11px 0;border-bottom:1px solid #e2ded4;font-size:13px;line-height:1.55}.item b{color:var(--red)}.item p{margin:0;white-space:pre-line}.empty{padding:42px;color:#78817d;text-align:center}footer{padding:22px;text-align:center;border-top:1px solid var(--line);font-size:11px;color:#77807c}@media(max-width:600px){.top{display:block}.date{margin-top:14px}.tabs{padding:0}.tabs button{padding:15px}.tabs strong{font-size:30px}.tabs span{display:block;margin:4px 0 0}.content{padding:28px 12px 55px}.psalms button{padding:13px 10px}.text{padding:25px 19px;font-size:18px}.tip{position:fixed;left:16px;right:16px;bottom:18px;transform:none;width:auto}.head{padding:16px 20px}}
 </style></head><body><header class="top"><div><p class="eyebrow">ТЕКСТЫ ЧАСОВ</p><h1>3-й и 6-й час</h1></div><div class="date">Подготовлено: ${created}</div></header><section class="intro"><p>В тексте отмечены фрагменты, к которым оставлены замечания. Наведите указатель на выделение или нажмите на него, чтобы прочитать комментарий.</p>${commonRulesHtml}</section><nav class="tabs" id="hours">${hoursHtml}</nav><main class="content">${psalmTabsHtml}<section id="pages">${pagesHtml}</section></main><footer>Автономный документ · подключение к интернету не требуется</footer>
 <script>(()=>{const q=(s,r=document)=>r.querySelector(s),qa=(s,r=document)=>[...r.querySelectorAll(s)];const showPsalm=(id,h)=>{const tabs=q('[data-psalm-tabs="'+h+'"]');if(!tabs)return;qa("button",tabs).forEach(el=>{const on=el.dataset.psalm===id;el.classList.toggle("active",on);el.setAttribute("aria-pressed",String(on))});qa("[data-page]").forEach(el=>{el.hidden=el.dataset.page!==id})};const showHour=h=>{qa(".tabs button[data-hour]").forEach(el=>{const on=el.dataset.hour===h;el.classList.toggle("active",on);el.setAttribute("aria-pressed",String(on))});qa("[data-psalm-tabs]").forEach(el=>{el.hidden=el.dataset.psalmTabs!==h});const tabs=q('[data-psalm-tabs="'+h+'"]');const selected=q("button.active",tabs)||q("button",tabs);if(selected)showPsalm(selected.dataset.psalm,h)};document.addEventListener("click",e=>{const target=e.target instanceof Element?e.target:null;if(!target)return;const hourButton=target.closest(".tabs [data-hour]");const psalmButton=target.closest("[data-psalm]");const note=target.closest(".note");if(hourButton)showHour(hourButton.dataset.hour);if(psalmButton)showPsalm(psalmButton.dataset.psalm,psalmButton.dataset.hour);if(note){qa(".note.open").forEach(el=>{if(el!==note)el.classList.remove("open")});note.classList.toggle("open")}});showHour("3")})();<\/script></body></html>`;
     const url = URL.createObjectURL(new Blob(["\ufeff", html], { type: "text/html;charset=utf-8" }));
@@ -259,30 +291,32 @@ export default function Home() {
   }
   async function importData(file?: File) {
     if (!file) return;
-    try { const parsed=JSON.parse(await file.text()); setData(safeStore(parsed.data||parsed)); if(typeof parsed.commonErrors==="string")setCommonErrors(parsed.commonErrors); } catch { alert("Не удалось прочитать файл. Выберите резервную копию JSON."); }
+    try { const parsed=JSON.parse(await file.text()); setData(safeStore(parsed.data||parsed)); if(typeof parsed.commonErrors==="string"){setCommonErrors(parsed.commonErrors);commonValueRef.current=parsed.commonErrors;commonHistoryRef.current=[parsed.commonErrors];commonHistoryIndexRef.current=0} } catch { alert("Не удалось прочитать файл. Выберите резервную копию JSON."); }
   }
 
   return <main>
     <header className="topbar"><div><p className="eyebrow">ТЕКСТЫ ЧАСОВ</p><h1>3-й и 6-й час</h1></div><div className="actions"><span className="saved"><i/> Сохранено · {noteCount} замечаний</span><button className="ghost" onClick={() => fileRef.current?.click()}>Импорт</button><button className="ghost" onClick={exportData}>Резервная копия</button><button className="dark" onClick={exportStandaloneHtml}>Скачать заполненный HTML</button><input ref={fileRef} hidden type="file" accept="application/json" onChange={(e) => importData(e.target.files?.[0])}/></div></header>
     <section className="hero"><div><p className="kicker">Рабочая тетрадь</p><h2>Тексты 3-го<br/>и <em>6-го часа</em></h2><p className="lead">Псалмы, молитвы и комментарии к отдельным фрагментам чтения.</p></div><div className="steps"><span>01</span><p><b>Выберите час</b><br/>и откройте нужный текст</p><span>02</span><p><b>Найдите выделенный фрагмент</b><br/>в тексте или в списке замечаний</p><span>03</span><p><b>Наведите указатель</b><br/>на выделение, чтобы прочитать комментарий</p></div></section>
     <nav className="hourTabs" aria-label="Выбор часа">{(["3","6"] as Hour[]).map((h) => <button key={h} className={hour===h?"active":""} onClick={() => {setHour(h);setSelection(null)}}><small>ЧАС</small><strong>{h}</strong><span>{data[h].reduce((s,p)=>s+p.notes.length,0)} замечаний</span></button>)}</nav>
-    <section className="commonErrors"><div><p className="kicker">ОБЩИЕ ЗАМЕЧАНИЯ</p><h3>Общие замечания к чтению</h3><p>То, что относится сразу ко всему чтению. Получатель увидит текст именно в таком виде.</p></div><div className="richWrap"><div className="richToolbar" aria-label="Оформление общих замечаний"><button title="Отменить (Ctrl+Z)" onMouseDown={e=>{e.preventDefault();commonUndo(-1)}}>↶</button><button title="Вернуть (Ctrl+Shift+Z)" onMouseDown={e=>{e.preventDefault();commonUndo(1)}}>↷</button>{[["bold","B","Жирный"],["italic","I","Курсив"],["underline","U","Подчёркивание"],["strikeThrough","S","Зачёркивание"],["insertUnorderedList","•","Маркерованный список"],["insertOrderedList","1.","Нумерованный список"]].map(([cmd,caption,title])=><button key={cmd} title={title} onMouseDown={e=>{e.preventDefault();commonCommand(cmd)}}>{caption}</button>)}</div><div ref={commonRef} className="richEditor" contentEditable suppressContentEditableWarning aria-label="Общие замечания к чтению" onMouseUp={saveCommonRange} onKeyUp={saveCommonRange} onInput={e=>rememberCommon(e.currentTarget.innerHTML)} onKeyDown={e=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="z"){e.preventDefault();commonUndo(e.shiftKey?1:-1)}}} dangerouslySetInnerHTML={{__html:commonErrors}} /></div></section>
+    <section className="commonErrors"><div><p className="kicker">ОБЩИЕ ЗАМЕЧАНИЯ</p><h3>Общие замечания к чтению</h3><p>То, что относится сразу ко всему чтению. Получатель увидит текст именно в таком виде.</p></div><div className="richWrap"><div className="richToolbar" aria-label="Оформление общих замечаний"><button title="Отменить (Ctrl+Z)" onMouseDown={e=>{e.preventDefault();commonUndo(-1)}}>↶</button><button title="Вернуть (Ctrl+Shift+Z)" onMouseDown={e=>{e.preventDefault();commonUndo(1)}}>↷</button>{[["bold","B","Жирный"],["italic","I","Курсив"],["underline","U","Подчёркивание"],["strikeThrough","S","Зачёркивание"],["insertUnorderedList","•","Маркерованный список"],["insertOrderedList","1.","Нумерованный список"]].map(([cmd,caption,title])=><button key={cmd} title={title} onMouseDown={e=>{e.preventDefault();commonCommand(cmd)}}>{caption}</button>)}<span className="toolbarDivider"/>{(["stress","omission","replacement","extra"] as const).map(tag=><button className={`semanticTool tag-${tag}`} key={tag} title={`${tagMeta(tag).tip}. Сначала выделите фрагмент.`} onMouseDown={e=>{e.preventDefault();commonSemanticMark(tag)}}>{tagMeta(tag).label}</button>)}</div><div ref={commonRef} className="richEditor" contentEditable suppressContentEditableWarning aria-label="Общие замечания к чтению" onMouseUp={saveCommonRange} onKeyUp={saveCommonRange} onInput={e=>rememberCommon(e.currentTarget.innerHTML)} onBlur={()=>setCommonErrors(commonValueRef.current)} onKeyDown={e=>{if((e.ctrlKey||e.metaKey)&&e.code==="KeyZ"){e.preventDefault();commonUndo(e.shiftKey?1:-1)}}} dangerouslySetInnerHTML={{__html:commonErrors}} /></div></section>
     <section className="workspace"><div className="sectionTitle"><span>0{hour}</span><div><p>ТЕКСТЫ</p><h3>{hour}-й час</h3></div></div>
     <nav className="psalmTabs" aria-label={`Тексты ${hour}-го часа`}>{data[hour].map((item) => <button key={item.id} className={openPsalm[hour]===item.id?"active":""} onClick={()=>{setOpenPsalm(old=>({...old,[hour]:item.id}));setSelection(null)}}><span>{item.kind==="prayer"?"Молитва":"Псалом"}</span><strong>{item.kind==="prayer"?item.title:item.number}</strong><small>{item.notes.length ? `${item.notes.length} замеч.` : "Без замечаний"}</small></button>)}</nav>
     <div className="psalms">{data[hour].filter(psalm=>psalm.id===openPsalm[hour]).map((psalm) => <article className="psalmCard" key={psalm.id}>
       <div className="cardHead"><div><p>{psalm.kind==="prayer"?"МОЛИТВА":"ПСАЛОМ"}</p><h4>{psalm.kind==="prayer"?psalm.title:psalm.number}</h4></div><span>{psalm.notes.length?`${psalm.notes.length} замеч.`:"Без замечаний"}</span></div>
       {editing===psalm.id ? <div className="editor"><textarea autoFocus value={draft} onChange={(e)=>setDraft(e.target.value)} placeholder="Введите полный текст…"/><div><button className="ghost" onClick={()=>setEditing(null)}>Отмена</button><button className="dark" onClick={()=>saveText(psalm)}>Сохранить текст</button></div><p>При изменении текста прежние отметки этого текста будут удалены.</p></div> : <><div className="psalmText" onMouseUp={(e)=>captureSelection(psalm,e.currentTarget)}>{renderText(psalm)}</div><div className="cardFoot"><button onClick={()=>{setEditing(psalm.id);setDraft(psalm.text)}}>Изменить текст</button><span>Выделите фразу, чтобы оставить замечание</span></div></>}
-      {psalm.notes.length>0 && <div className="notesList">{psalm.notes.map((n,i)=><div key={n.id}><b>{i+1}</b><p><strong>«{psalm.text.slice(n.start,n.end)}»</strong><span className="tagRow">{(n.tags||[]).map(tag=><span className={`tag tag-${tag}`} title={TAGS[tag].tip} key={tag}>{TAGS[tag].label}</span>)}</span><br/>{renderFormattedComment(n.text)}</p><button className="editNote" aria-label="Редактировать замечание" onClick={()=>{setEditingNote({psalmId:psalm.id,noteId:n.id,quote:psalm.text.slice(n.start,n.end)});setComment(n.text);setActiveTags(n.tags||[])}}>Изменить</button><button aria-label="Удалить замечание" onClick={()=>updatePsalm(psalm.id,p=>({...p,notes:p.notes.filter(x=>x.id!==n.id)}))}>×</button></div>)}</div>}
+      {psalm.notes.length>0 && <div className="notesList">{psalm.notes.map((n,i)=><div key={n.id}><b>{i+1}</b><p><strong>«{psalm.text.slice(n.start,n.end)}»</strong><span className="tagRow">{(n.tags||[]).map(tag=><span className={`tag tag-${tag}`} title={tagMeta(tag).tip} key={tag}>{tagMeta(tag).label}</span>)}</span><br/>{renderFormattedComment(n.text)}</p><button className="editNote" aria-label="Редактировать замечание" onClick={()=>{setEditingNote({psalmId:psalm.id,noteId:n.id,quote:psalm.text.slice(n.start,n.end)});startComment(n.text);setActiveTags(n.tags||[]);setLastTag((n.tags||[]).at(-1)||null)}}>Изменить</button><button aria-label="Удалить замечание" onClick={()=>updatePsalm(psalm.id,p=>({...p,notes:p.notes.filter(x=>x.id!==n.id)}))}>×</button></div>)}</div>}
     </article>)}</div></section>
     {(selection||editingNote) && <div className="modalShade" onMouseDown={()=>{cancelSelection();setEditingNote(null)}}>
       <section className="modal" onMouseDown={(e)=>e.stopPropagation()}>
         <p>{editingNote?"РЕДАКТИРОВАНИЕ ЗАМЕЧАНИЯ":"НОВОЕ ЗАМЕЧАНИЕ"}</p>
         <h3>«{selection?.quote || editingNote?.quote}»</h3>
-        <label>Выберите тип ошибки — появится готовая фраза</label>
-        <div className="tagPicker">{(Object.keys(TAGS) as ErrorTag[]).map(tag=><button type="button" key={tag} className={activeTags.includes(tag)?"active":""} title={TAGS[tag].tip} onClick={()=>applyTemplate(tag)}>{TAGS[tag].label}</button>)}</div>
+        <label>Добавьте один или несколько типов ошибки</label>
+        <div className="tagPicker">{BUILTIN_TAGS.map(tag=><span role="button" tabIndex={0} key={tag} className={`tagChoice ${activeTags.includes(tag)?"active":""}`} title={tagMeta(tag).tip} onClick={()=>addTagLine(tag)} onKeyDown={e=>{if(e.key==="Enter"||e.key===" ")addTagLine(tag)}}>{tagMeta(tag).label}</span>)}</div>
+        <div className="selectedTags">{activeTags.map(tag=><span className="tag" title={tagMeta(tag).tip} key={tag}>{tagMeta(tag).label}<button type="button" aria-label={`Убрать ${tagMeta(tag).label}`} onClick={()=>setActiveTags(old=>old.filter(x=>x!==tag))}>×</button></span>)}</div>
+        <div className="customTag"><input list="known-error-tags" value={customTag} onChange={e=>setCustomTag(e.target.value)} onKeyDown={e=>{if(e.key==="Enter"){e.preventDefault();addTagLine(customTag)}}} placeholder="Свой тип ошибки…"/><datalist id="known-error-tags">{knownCustomTags.map(tag=><option value={tag} key={tag}/>)}</datalist><button type="button" onClick={()=>addTagLine(customTag)} disabled={!customTag.trim()}>Добавить</button></div>
         <div className="formatBar" aria-label="Оформление замечания"><button type="button" onClick={()=>formatComment("stress")}>◌́ Ударение</button><button type="button" onClick={()=>formatComment("bold")}><b>Жирный</b></button><button type="button" className="missingTool" onClick={()=>formatComment("missing")}>＋ Пропущено</button><button type="button" className="replaceTool" onClick={()=>formatComment("replace")}>↔ Замена</button><button type="button" className="extraTool" onClick={()=>formatComment("extra")}><s>Лишнее</s></button></div>
-        <p className="formatHint">Пример: выберите «Ударение» и замените многоточия: «вы прочитали обретéся, а нужно обрéтеся».</p>
-        <textarea ref={commentRef} autoFocus value={comment} onChange={(e)=>setComment(e.target.value)} onKeyDown={(e)=>{if(e.key==="Escape"){cancelSelection();setEditingNote(null)}if(e.key==="Enter"&&(e.metaKey||e.ctrlKey))(editingNote?saveEditedNote:addNote)()}} placeholder="Краткое замечание…"/>
+        <p className="formatHint">{lastTag?<>Строка для бейджа «{tagMeta(lastTag).label}»: {templateFor(lastTag)}</>:"Нажмите бейдж — соответствующая строка добавится в комментарий. Следующий бейдж добавит ещё одну строку."}</p>
+        <textarea ref={commentRef} autoFocus value={comment} onChange={(e)=>changeComment(e.target.value)} onKeyDown={(e)=>{if((e.ctrlKey||e.metaKey)&&e.code==="KeyZ"){e.preventDefault();commentUndo(e.shiftKey?1:-1);return}if(e.key==="Escape"){cancelSelection();setEditingNote(null)}if(e.key==="Enter"&&(e.metaKey||e.ctrlKey))(editingNote?saveEditedNote:addNote)()}} placeholder="Краткое замечание…"/>
         {comment.trim() && <div className="commentPreview"><small>ТАК УВИДИТ ПОЛУЧАТЕЛЬ</small><p>{renderFormattedComment(comment)}</p></div>}
         <div><button className="ghost" onClick={()=>{cancelSelection();setEditingNote(null)}}>Отмена</button><button className="dark" onClick={editingNote?saveEditedNote:addNote} disabled={!comment.trim()}>{editingNote?"Сохранить изменения":"Добавить комментарий"}</button></div>
         <small>Выделите часть комментария и нажмите нужную кнопку · Ctrl / ⌘ + Enter — сохранить</small>
