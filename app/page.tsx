@@ -3,7 +3,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 
 type Hour = "3" | "6";
-type Note = { id: string; start: number; end: number; text: string; quote?: string };
+type ErrorTag = "stress" | "pronunciation" | "omission" | "replacement" | "ending" | "mixed";
+type Note = { id: string; start: number; end: number; text: string; quote?: string; tags?: ErrorTag[] };
 type Psalm = { id: string; number: string; title?: string; kind?: "psalm" | "prayer"; text: string; notes: Note[] };
 type Store = Record<Hour, Psalm[]>;
 
@@ -24,7 +25,12 @@ const PRAYERS: Record<string, string> = {
   "6-basil": `Бо́же и Го́споди сил и всея́ тва́ри Соде́телю, И́же за милосе́рдие безприкла́дныя ми́лости Твоея́ Единоро́днаго Сы́на Твоего́, Го́спода на́шего Иису́са Христа́, низпосла́вый на спасе́ние ро́да на́шего и честны́м Его́ Кресто́м рукописа́ние грех на́ших растерза́вый, и победи́вый тем нача́ла и вла́сти тьмы́. Сам, Влады́ко Человеколю́бче, приими́ и нас, гре́шных, благода́рственныя сия́ и моле́бныя моли́твы, и изба́ви нас от вся́каго всегуби́тельнаго и мра́чнаго прегреше́ния и всех озло́бити нас и́щущих ви́димых и неви́димых враг. Пригвозди́ стра́ху Твоему́ пло́ти на́ша и не уклони́ серде́ц на́ших в словеса́ или́ помышле́ния лука́вствия, но любо́вию Твое́ю уязви́ ду́ши на́ша, да к Тебе́ всегда́ взира́юще и от Тебе́ све́том наставля́еми, Тебе́, непристу́пнаго и присносу́щнаго зря́ще Све́та, непреста́нное испове́дание и благодаре́ние возсыла́ем, Безнача́льному Отцу́ со Единоро́дным Твои́м Сы́ном и Всесвяты́м, и Благи́м, и Животворя́щим Твои́м Ду́хом, ны́не и при́сно и во ве́ки веко́в. Ами́нь.`,
 };
 
-const DEFAULT_COMMON_ERRORS = `• Гласные: не заменять «о» на «а»; сохранять звучание слова.\n• Ударения: читать по знакам ударения в тексте.`;
+const DEFAULT_COMMON_ERRORS = `<ul><li><strong>Буква «о».</strong> Читать ясно как [о], не заменяя звуком [а]. Примеры: <strong>Господь, от, помилуй, молитву, моего, помогает</strong>.</li><li><strong>Ударения.</strong> Читать по знакам ударения в тексте и не переносить ударение на другой слог.</li></ul>`;
+const TAGS: Record<ErrorTag,{label:string;tip:string}> = {
+  stress:{label:"Ударение",tip:"Ударение поставлено на другой слог"}, pronunciation:{label:"Произношение",tip:"Буква или сочетание букв произнесены иначе"},
+  omission:{label:"Пропуск",tip:"Буква, слог или слово пропущены"}, replacement:{label:"Замена",tip:"Прочитано другое слово или другая форма"},
+  ending:{label:"Окончание",tip:"Неверно прочитано окончание слова"}, mixed:{label:"Смешанная ошибка",tip:"В одном фрагменте несколько разных ошибок"},
+};
 
 const INITIAL: Store = {
   "3": [
@@ -94,9 +100,11 @@ export default function Home() {
   const [draft, setDraft] = useState("");
   const [selection, setSelection] = useState<{ psalmId: string; start: number; end: number; quote: string } | null>(null);
   const [comment, setComment] = useState("");
+  const [activeTags, setActiveTags] = useState<ErrorTag[]>([]);
   const [editingNote, setEditingNote] = useState<{psalmId:string; noteId:string; quote:string} | null>(null);
   const [commonErrors, setCommonErrors] = useState(DEFAULT_COMMON_ERRORS);
   const commentRef = useRef<HTMLTextAreaElement>(null);
+  const commonRef = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -126,22 +134,23 @@ export default function Home() {
     };
     const before = range.cloneRange(); before.selectNodeContents(element); before.setEnd(range.startContainer, range.startOffset);
     const start = cleanText(before).length, quote = cleanText(range);
-    if (quote.trim()) { setSelection({ psalmId: psalm.id, start, end: start + quote.length, quote }); setComment(""); }
+    if (quote.trim()) { setSelection({ psalmId: psalm.id, start, end: start + quote.length, quote }); setComment(""); setActiveTags([]); }
   }
   function cancelSelection() {
     setSelection(null);
     setComment("");
+    setActiveTags([]);
     window.getSelection()?.removeAllRanges();
   }
   function addNote() {
     if (!selection || !comment.trim()) return;
-    updatePsalm(selection.psalmId, (p) => ({ ...p, notes: [...p.notes.filter((n) => selection.end <= n.start || selection.start >= n.end), { id: crypto.randomUUID(), start: selection.start, end: selection.end, text: comment.trim(), quote: selection.quote }].sort((a,b) => a.start-b.start) }));
+    updatePsalm(selection.psalmId, (p) => ({ ...p, notes: [...p.notes.filter((n) => selection.end <= n.start || selection.start >= n.end), { id: crypto.randomUUID(), start: selection.start, end: selection.end, text: comment.trim(), quote: selection.quote, tags: activeTags }].sort((a,b) => a.start-b.start) }));
     cancelSelection();
   }
   function saveEditedNote() {
     if (!editingNote || !comment.trim()) return;
-    updatePsalm(editingNote.psalmId, p => ({...p, notes:p.notes.map(n=>n.id===editingNote.noteId?{...n,text:comment.trim()}:n)}));
-    setEditingNote(null); setComment("");
+    updatePsalm(editingNote.psalmId, p => ({...p, notes:p.notes.map(n=>n.id===editingNote.noteId?{...n,text:comment.trim(),tags:activeTags}:n)}));
+    setEditingNote(null); setComment(""); setActiveTags([]);
   }
   function formatComment(mode: "stress" | "bold" | "missing" | "replace" | "extra") {
     const textarea = commentRef.current;
@@ -162,7 +171,7 @@ export default function Home() {
       if(part.startsWith("**")&&part.endsWith("**")) return <strong key={index}>{part.slice(2,-2)}</strong>;
       if(part.startsWith("~~")&&part.endsWith("~~")) return <del key={index}>{part.slice(2,-2)}</del>;
       if(part.startsWith("[+")&&part.endsWith("+]")) return <span className="missingMark" key={index}>＋ {part.slice(2,-2)}</span>;
-      if(part.startsWith("[")&&part.endsWith("]")&&part.includes("→")) return <span className="replaceMark" key={index}>↔ {part.slice(1,-1)}</span>;
+      if(part.startsWith("[")&&part.endsWith("]")&&part.includes("→")) return <span className="replaceMark" key={index}>{part.slice(1,-1)}</span>;
       return <span key={index}>{part}</span>;
     });
   }
@@ -170,10 +179,23 @@ export default function Home() {
     const parts: React.ReactNode[] = []; let cursor = 0;
     psalm.notes.forEach((note) => {
       if (note.start > cursor) parts.push(psalm.text.slice(cursor, note.start));
-      parts.push(<mark key={note.id} className="annotated" tabIndex={0} onClick={(event)=>{event.stopPropagation();setEditingNote({psalmId:psalm.id,noteId:note.id,quote:psalm.text.slice(note.start,note.end)});setComment(note.text)}}>{psalm.text.slice(note.start, note.end)}<span className="tooltip" role="tooltip">{renderFormattedComment(note.text)}</span></mark>);
+      parts.push(<mark key={note.id} className="annotated" tabIndex={0} onClick={(event)=>{event.stopPropagation();setEditingNote({psalmId:psalm.id,noteId:note.id,quote:psalm.text.slice(note.start,note.end)});setComment(note.text);setActiveTags(note.tags||[])}}>{psalm.text.slice(note.start, note.end)}<span className="tooltip" role="tooltip"><span className="tagRow">{(note.tags||[]).map(tag=><span className={`tag tag-${tag}`} title={TAGS[tag].tip} key={tag}>{TAGS[tag].label}</span>)}</span>{renderFormattedComment(note.text)}</span></mark>);
       cursor = note.end;
     });
     parts.push(psalm.text.slice(cursor)); return parts;
+  }
+  function commonCommand(command:string, value?:string) {
+    commonRef.current?.focus(); document.execCommand(command, false, value);
+    if(commonRef.current) setCommonErrors(commonRef.current.innerHTML);
+  }
+  function insertCommonSnippet(kind:"stress"|"omission"|"replacement") {
+    const html = kind==="stress" ? "<strong>Неправильное ударение:</strong> вы прочитали «…», а нужно «…»." : kind==="omission" ? "<strong>Пропуск:</strong> не пропускать «…»." : "<strong>Замена:</strong> читать «…», а не «…».";
+    commonCommand("insertHTML", html);
+  }
+  function applyTemplate(tag:ErrorTag) {
+    setActiveTags(tag==="mixed"?["mixed"]:[tag]);
+    const templates:Record<ErrorTag,string>={stress:"Неправильное ударение: вы прочитали «…», а нужно «…».",pronunciation:"Ошибка произношения: вы прочитали «…», а нужно «…».",omission:"Пропущено: «…».",replacement:"Вы прочитали «…», а нужно «…».",ending:"Неверное окончание: вы прочитали «…», а нужно «…».",mixed:"Несколько ошибок: вы прочитали «…», а нужно «…»."};
+    setComment(templates[tag]); requestAnimationFrame(()=>commentRef.current?.focus());
   }
   function exportData() {
     const url = URL.createObjectURL(new Blob([JSON.stringify({data, commonErrors}, null, 2)], { type: "application/json" }));
@@ -182,8 +204,8 @@ export default function Home() {
   function exportStandaloneHtml() {
     const created = new Intl.DateTimeFormat("ru-RU", { day: "2-digit", month: "long", year: "numeric" }).format(new Date());
     const escapeHtml = (value: string) => value.replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char] || char);
-    const formattedComment = (value:string) => escapeHtml(value).replace(/\*\*(.*?)\*\*/gs,"<strong>$1</strong>").replace(/~~(.*?)~~/gs,'<del style="color:#9b3f31;font-weight:700">$1</del>').replace(/\[\+(.*?)\+\]/gs,'<span style="display:inline-block;margin:2px 1px;padding:2px 7px;border-radius:999px;background:#e5f2ea;color:#246b48;font-weight:700">＋ $1</span>').replace(/\[([^\]]*?→[^\]]*?)\]/gs,'<span style="display:inline-block;margin:2px 1px;padding:2px 7px;border-radius:999px;background:#e5eef5;color:#245e82;font-weight:700">↔ $1</span>');
-    const commonRulesHtml = commonErrors.trim() ? `<section style="margin-top:28px"><p class="eyebrow">ОБЩИЕ ЗАМЕЧАНИЯ</p><h2 style="margin:5px 0 16px;font:28px Georgia,serif">Общие замечания к чтению</h2><div style="display:grid;gap:10px">${commonErrors.split(/\n+/).filter(Boolean).map((line,index)=>`<div style="display:grid;grid-template-columns:30px 1fr;gap:12px;padding:15px 17px;border:1px solid var(--line);background:#faf8f2;line-height:1.6"><b style="display:grid;place-items:center;width:26px;height:26px;border-radius:50%;background:var(--green);color:white">${index+1}</b><div>${formattedComment(line.replace(/^\s*•\s*/,""))}</div></div>`).join("")}</div></section>` : "";
+    const formattedComment = (value:string) => escapeHtml(value).replace(/\*\*(.*?)\*\*/gs,"<strong>$1</strong>").replace(/~~(.*?)~~/gs,'<del style="color:#9b3f31;font-weight:700">$1</del>').replace(/\[\+(.*?)\+\]/gs,'<span style="display:inline-block;margin:2px 1px;padding:2px 7px;border-radius:999px;background:#e5f2ea;color:#246b48;font-weight:700">＋ $1</span>').replace(/\[([^\]]*?→[^\]]*?)\]/gs,'<span style="display:inline-block;margin:2px 1px;padding:2px 7px;border-radius:999px;background:#e5eef5;color:#245e82;font-weight:700">$1</span>');
+    const commonRulesHtml = commonErrors.trim() ? `<section style="margin-top:28px"><p class="eyebrow">ОБЩИЕ ЗАМЕЧАНИЯ</p><h2 style="margin:5px 0 16px;font:28px Georgia,serif">Общие замечания к чтению</h2><div style="padding:15px 20px;border:1px solid var(--line);background:#faf8f2;line-height:1.7">${commonErrors}</div></section>` : "";
     const countForHour = (h: Hour) => data[h].reduce((sum, psalm) => sum + psalm.notes.length, 0);
     const markedText = (psalm: Psalm) => {
       let result = "", cursor = 0;
@@ -225,21 +247,22 @@ export default function Home() {
     <header className="topbar"><div><p className="eyebrow">ТЕКСТЫ ЧАСОВ</p><h1>3-й и 6-й час</h1></div><div className="actions"><span className="saved"><i/> Сохранено · {noteCount} замечаний</span><button className="ghost" onClick={() => fileRef.current?.click()}>Импорт</button><button className="ghost" onClick={exportData}>Резервная копия</button><button className="dark" onClick={exportStandaloneHtml}>Скачать заполненный HTML</button><input ref={fileRef} hidden type="file" accept="application/json" onChange={(e) => importData(e.target.files?.[0])}/></div></header>
     <section className="hero"><div><p className="kicker">Рабочая тетрадь</p><h2>Тексты 3-го<br/>и <em>6-го часа</em></h2><p className="lead">Псалмы, молитвы и комментарии к отдельным фрагментам чтения.</p></div><div className="steps"><span>01</span><p><b>Выберите час</b><br/>и откройте нужный текст</p><span>02</span><p><b>Найдите выделенный фрагмент</b><br/>в тексте или в списке замечаний</p><span>03</span><p><b>Наведите указатель</b><br/>на выделение, чтобы прочитать комментарий</p></div></section>
     <nav className="hourTabs" aria-label="Выбор часа">{(["3","6"] as Hour[]).map((h) => <button key={h} className={hour===h?"active":""} onClick={() => {setHour(h);setSelection(null)}}><small>ЧАС</small><strong>{h}</strong><span>{data[h].reduce((s,p)=>s+p.notes.length,0)} замечаний</span></button>)}</nav>
-    <section className="commonErrors"><div><p className="kicker">ОБЩИЕ ЗАМЕЧАНИЯ</p><h3>Общие замечания к чтению</h3><p>Повторяющиеся особенности произношения и примеры.</p></div><textarea aria-label="Общие замечания к чтению" value={commonErrors} onChange={e=>setCommonErrors(e.target.value)} placeholder="Общие замечания к чтению"/></section>
+    <section className="commonErrors"><div><p className="kicker">ОБЩИЕ ЗАМЕЧАНИЯ</p><h3>Общие замечания к чтению</h3><p>То, что относится сразу ко всему чтению. Получатель увидит текст именно в таком виде.</p></div><div className="richWrap"><div className="richToolbar" aria-label="Оформление общих замечаний">{[["bold","B","Жирный"],["italic","I","Курсив"],["underline","U","Подчёркивание"],["strikeThrough","S","Зачёркивание"],["insertUnorderedList","•","Маркерованный список"],["insertOrderedList","1.","Нумерованный список"]].map(([cmd,caption,title])=><button key={cmd} title={title} onMouseDown={e=>{e.preventDefault();commonCommand(cmd)}}>{caption}</button>)}<button title="Вставить заготовку об ударении" onMouseDown={e=>{e.preventDefault();insertCommonSnippet("stress")}}>◌́ Ударение</button><button title="Вставить заготовку о пропуске" onMouseDown={e=>{e.preventDefault();insertCommonSnippet("omission")}}>＋ Пропуск</button><button title="Вставить заготовку о замене" onMouseDown={e=>{e.preventDefault();insertCommonSnippet("replacement")}}>Замена</button></div><div ref={commonRef} className="richEditor" contentEditable suppressContentEditableWarning aria-label="Общие замечания к чтению" onInput={e=>setCommonErrors(e.currentTarget.innerHTML)} dangerouslySetInnerHTML={{__html:commonErrors}} /></div></section>
     <section className="workspace"><div className="sectionTitle"><span>0{hour}</span><div><p>ТЕКСТЫ</p><h3>{hour}-й час</h3></div></div>
     <nav className="psalmTabs" aria-label={`Тексты ${hour}-го часа`}>{data[hour].map((item) => <button key={item.id} className={openPsalm[hour]===item.id?"active":""} onClick={()=>{setOpenPsalm(old=>({...old,[hour]:item.id}));setSelection(null)}}><span>{item.kind==="prayer"?"Молитва":"Псалом"}</span><strong>{item.kind==="prayer"?item.title:item.number}</strong><small>{item.notes.length ? `${item.notes.length} замеч.` : "Без замечаний"}</small></button>)}</nav>
     <div className="psalms">{data[hour].filter(psalm=>psalm.id===openPsalm[hour]).map((psalm) => <article className="psalmCard" key={psalm.id}>
       <div className="cardHead"><div><p>{psalm.kind==="prayer"?"МОЛИТВА":"ПСАЛОМ"}</p><h4>{psalm.kind==="prayer"?psalm.title:psalm.number}</h4></div><span>{psalm.notes.length?`${psalm.notes.length} замеч.`:"Без замечаний"}</span></div>
       {editing===psalm.id ? <div className="editor"><textarea autoFocus value={draft} onChange={(e)=>setDraft(e.target.value)} placeholder="Введите полный текст…"/><div><button className="ghost" onClick={()=>setEditing(null)}>Отмена</button><button className="dark" onClick={()=>saveText(psalm)}>Сохранить текст</button></div><p>При изменении текста прежние отметки этого текста будут удалены.</p></div> : <><div className="psalmText" onMouseUp={(e)=>captureSelection(psalm,e.currentTarget)}>{renderText(psalm)}</div><div className="cardFoot"><button onClick={()=>{setEditing(psalm.id);setDraft(psalm.text)}}>Изменить текст</button><span>Выделите фразу, чтобы оставить замечание</span></div></>}
-      {psalm.notes.length>0 && <div className="notesList">{psalm.notes.map((n,i)=><div key={n.id}><b>{i+1}</b><p><strong>«{psalm.text.slice(n.start,n.end)}»</strong><br/>{renderFormattedComment(n.text)}</p><button className="editNote" aria-label="Редактировать замечание" onClick={()=>{setEditingNote({psalmId:psalm.id,noteId:n.id,quote:psalm.text.slice(n.start,n.end)});setComment(n.text)}}>Изменить</button><button aria-label="Удалить замечание" onClick={()=>updatePsalm(psalm.id,p=>({...p,notes:p.notes.filter(x=>x.id!==n.id)}))}>×</button></div>)}</div>}
+      {psalm.notes.length>0 && <div className="notesList">{psalm.notes.map((n,i)=><div key={n.id}><b>{i+1}</b><p><strong>«{psalm.text.slice(n.start,n.end)}»</strong><span className="tagRow">{(n.tags||[]).map(tag=><span className={`tag tag-${tag}`} title={TAGS[tag].tip} key={tag}>{TAGS[tag].label}</span>)}</span><br/>{renderFormattedComment(n.text)}</p><button className="editNote" aria-label="Редактировать замечание" onClick={()=>{setEditingNote({psalmId:psalm.id,noteId:n.id,quote:psalm.text.slice(n.start,n.end)});setComment(n.text);setActiveTags(n.tags||[])}}>Изменить</button><button aria-label="Удалить замечание" onClick={()=>updatePsalm(psalm.id,p=>({...p,notes:p.notes.filter(x=>x.id!==n.id)}))}>×</button></div>)}</div>}
     </article>)}</div></section>
     {(selection||editingNote) && <div className="modalShade" onMouseDown={()=>{cancelSelection();setEditingNote(null)}}>
       <section className="modal" onMouseDown={(e)=>e.stopPropagation()}>
         <p>{editingNote?"РЕДАКТИРОВАНИЕ ЗАМЕЧАНИЯ":"НОВОЕ ЗАМЕЧАНИЕ"}</p>
         <h3>«{selection?.quote || editingNote?.quote}»</h3>
-        <label>В чём ошибка?</label>
+        <label>Выберите тип ошибки — появится готовая фраза</label>
+        <div className="tagPicker">{(Object.keys(TAGS) as ErrorTag[]).map(tag=><button type="button" key={tag} className={activeTags.includes(tag)?"active":""} title={TAGS[tag].tip} onClick={()=>applyTemplate(tag)}>{TAGS[tag].label}</button>)}</div>
         <div className="formatBar" aria-label="Оформление замечания"><button type="button" onClick={()=>formatComment("stress")}>◌́ Ударение</button><button type="button" onClick={()=>formatComment("bold")}><b>Жирный</b></button><button type="button" className="missingTool" onClick={()=>formatComment("missing")}>＋ Пропущено</button><button type="button" className="replaceTool" onClick={()=>formatComment("replace")}>↔ Замена</button><button type="button" className="extraTool" onClick={()=>formatComment("extra")}><s>Лишнее</s></button></div>
-        <p className="formatHint">Пример: Ударение: [обретЕся → обрЕтеся].</p>
+        <p className="formatHint">Пример: выберите «Ударение» и замените многоточия: «вы прочитали обретéся, а нужно обрéтеся».</p>
         <textarea ref={commentRef} autoFocus value={comment} onChange={(e)=>setComment(e.target.value)} onKeyDown={(e)=>{if(e.key==="Escape"){cancelSelection();setEditingNote(null)}if(e.key==="Enter"&&(e.metaKey||e.ctrlKey))(editingNote?saveEditedNote:addNote)()}} placeholder="Краткое замечание…"/>
         {comment.trim() && <div className="commentPreview"><small>ТАК УВИДИТ ПОЛУЧАТЕЛЬ</small><p>{renderFormattedComment(comment)}</p></div>}
         <div><button className="ghost" onClick={()=>{cancelSelection();setEditingNote(null)}}>Отмена</button><button className="dark" onClick={editingNote?saveEditedNote:addNote} disabled={!comment.trim()}>{editingNote?"Сохранить изменения":"Добавить комментарий"}</button></div>
