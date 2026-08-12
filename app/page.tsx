@@ -69,20 +69,30 @@ function safeStore(value: unknown): Store {
   const parsed = value as Store;
   if (!parsed["3"] || !parsed["6"]) return INITIAL;
   const restorePsalm = (p: Psalm): Psalm => {
+    const migrateNote = (note:Note):Note => {
+      const tags=(note.tags||[]).filter(tag=>tag!=="mixed");
+      if((note.tags||[]).includes("mixed")){
+        if(/ударен/i.test(note.text)&&!tags.includes("stress"))tags.push("stress");
+        if(/произнош|прочитал/i.test(note.text)&&!tags.includes("pronunciation"))tags.push("pronunciation");
+        if(/пропущ|нет гласн/i.test(note.text)&&!tags.includes("omission"))tags.push("omission");
+        if(/добавил|лишн/i.test(note.text)&&!tags.includes("extra"))tags.push("extra");
+      }
+      return {...note,tags};
+    };
     const savedText = p.text || TEXTS[p.number] || "";
     const accentedText = TEXTS[p.number] || savedText;
     if (savedText !== accentedText && withoutStress(savedText) === withoutStress(accentedText)) {
       return {
         ...p,
         text: accentedText,
-        notes: (p.notes || []).map(note => ({
+        notes: (p.notes || []).map(migrateNote).map(note => ({
           ...note,
           start: accentedOffset(accentedText, note.start),
           end: accentedOffset(accentedText, note.end),
         })),
       };
     }
-    return {...p, text: savedText, notes: p.notes || []};
+    return {...p, text: savedText, notes: (p.notes || []).map(migrateNote)};
   };
   const merge = (h: Hour) => INITIAL[h].map(base => {
     const saved = parsed[h].find(item => item.id === base.id);
