@@ -13,8 +13,8 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Тексты 3-го и 6-го часа",
-  description: "Псалмы и молитвы 3-го и 6-го часа с замечаниями к чтению.",
+  title: "Обратная связь чтецу по Часослову",
+  description: "Наглядная обратная связь начинающим чтецам по чтению молитвословий Часослова.",
   other: {
     "codex-preview": "development",
   },
