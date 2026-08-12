@@ -25,7 +25,8 @@ const PRAYERS: Record<string, string> = {
   "6-basil": `Бо́же и Го́споди сил и всея́ тва́ри Соде́телю, И́же за милосе́рдие безприкла́дныя ми́лости Твоея́ Единоро́днаго Сы́на Твоего́, Го́спода на́шего Иису́са Христа́, низпосла́вый на спасе́ние ро́да на́шего и честны́м Его́ Кресто́м рукописа́ние грех на́ших растерза́вый, и победи́вый тем нача́ла и вла́сти тьмы́. Сам, Влады́ко Человеколю́бче, приими́ и нас, гре́шных, благода́рственныя сия́ и моле́бныя моли́твы, и изба́ви нас от вся́каго всегуби́тельнаго и мра́чнаго прегреше́ния и всех озло́бити нас и́щущих ви́димых и неви́димых враг. Пригвозди́ стра́ху Твоему́ пло́ти на́ша и не уклони́ серде́ц на́ших в словеса́ или́ помышле́ния лука́вствия, но любо́вию Твое́ю уязви́ ду́ши на́ша, да к Тебе́ всегда́ взира́юще и от Тебе́ све́том наставля́еми, Тебе́, непристу́пнаго и присносу́щнаго зря́ще Све́та, непреста́нное испове́дание и благодаре́ние возсыла́ем, Безнача́льному Отцу́ со Единоро́дным Твои́м Сы́ном и Всесвяты́м, и Благи́м, и Животворя́щим Твои́м Ду́хом, ны́не и при́сно и во ве́ки веко́в. Ами́нь.`,
 };
 
-const DEFAULT_COMMON_ERRORS = `<ul><li><strong>Буква «о».</strong> Читать ясно как [о], не заменяя звуком [а]. Примеры: <strong>Господь, от, помилуй, молитву, моего, помогает</strong>.</li><li><strong>Ударения.</strong> Читать по знакам ударения в тексте и не переносить ударение на другой слог.</li></ul>`;
+const markedWords = (words:string[],letter:string) => `<ul class="commonWordList">${words.map(word=>`<li>${word.replace(new RegExp(letter,"gi"),match=>`<span class="rich-replacement">${match}</span>`)}</li>`).join("")}</ul>`;
+const DEFAULT_COMMON_ERRORS = `<p><strong>Вы часто ошибаетесь в этих словах: «о» читаете как «а».</strong></p>${markedWords(["бо","Господь","ко","от","Сохрани","Помилуй","Отврати","очисти","отвержи","Твоего","отыми","Воздаждь","обратятся","благоволиши","сокрушен","сокрушенно","благоволением","олтарь","собою","помогает","Твоею","моя","воззре","молитву","мою","моления","моего","Вонми","Возскорбех","моею","голубине","Потопи","яко","воззвах","полудне","со","Простре","Свою","молвы","нощнаго"],"о")}<p><strong>В этих словах «а» читаете как «о».</strong></p>${markedWords(["Святаго"],"а")}<p><strong>Ударения.</strong> Читать по знакам ударения в тексте и не переносить ударение на другой слог.</p>`;
 const TAGS: Record<string,{label:string;tip:string}> = {
   stress:{label:"Ударение",tip:"Ударение поставлено на другой слог"}, pronunciation:{label:"Произношение",tip:"Буква или сочетание букв произнесены иначе"},
   omission:{label:"Пропуск",tip:"Буква, слог или слово пропущены"}, replacement:{label:"Замена",tip:"Прочитано другое слово или другая форма"},
@@ -77,22 +78,24 @@ function safeStore(value: unknown): Store {
         if(/пропущ|нет гласн/i.test(note.text)&&!tags.includes("omission"))tags.push("omission");
         if(/добавил|лишн/i.test(note.text)&&!tags.includes("extra"))tags.push("extra");
       }
+      if(note.id==="36e44ddf-25b5-4ff7-ab45-8d1111eb1d01")return {...note,text:"Лишнее: перед словом добавлен союз **и**.",tags:["extra"]};
       return {...note,tags};
     };
+    const retainedNotes=(p.notes||[]).filter(note=>note.id!=="825f922d-c165-4e00-86be-a734424a7f4e");
     const savedText = p.text || TEXTS[p.number] || "";
     const accentedText = TEXTS[p.number] || savedText;
     if (savedText !== accentedText && withoutStress(savedText) === withoutStress(accentedText)) {
       return {
         ...p,
         text: accentedText,
-        notes: (p.notes || []).map(migrateNote).map(note => ({
+        notes: retainedNotes.map(migrateNote).map(note => ({
           ...note,
           start: accentedOffset(accentedText, note.start),
           end: accentedOffset(accentedText, note.end),
         })),
       };
     }
-    return {...p, text: savedText, notes: (p.notes || []).map(migrateNote)};
+    return {...p, text: savedText, notes: retainedNotes.map(migrateNote)};
   };
   const merge = (h: Hour) => INITIAL[h].map(base => {
     const saved = parsed[h].find(item => item.id === base.id);
@@ -129,7 +132,7 @@ export default function Home() {
   const fileRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    try { const saved = localStorage.getItem("psalm-review-v1"); if (saved) setData(safeStore(JSON.parse(saved))); const common=localStorage.getItem("psalm-common-errors-v1"); if(common!==null){setCommonErrors(common);commonValueRef.current=common;commonHistoryRef.current=[common];commonHistoryIndexRef.current=0} } catch {}
+    try { const saved = localStorage.getItem("psalm-review-v1"); if (saved) setData(safeStore(JSON.parse(saved))); const stored=localStorage.getItem("psalm-common-errors-v1"); const common=stored&&/Буква «о»|Гласные: не заменять/.test(stored)?DEFAULT_COMMON_ERRORS:stored; if(common!==null){setCommonErrors(common);commonValueRef.current=common;commonHistoryRef.current=[common];commonHistoryIndexRef.current=0} } catch {}
     setReady(true);
   }, []);
   useEffect(() => { if (ready) localStorage.setItem("psalm-review-v1", JSON.stringify(data)); }, [data, ready]);
