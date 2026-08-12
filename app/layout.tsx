@@ -13,8 +13,8 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Проверка псалмов 3-го и 6-го часа",
-  description: "Рабочая тетрадь для разметки ошибок в чтении псалмов.",
+  title: "Тексты 3-го и 6-го часа",
+  description: "Псалмы и молитвы 3-го и 6-го часа с замечаниями к чтению.",
   other: {
     "codex-preview": "development",
   },
